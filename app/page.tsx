@@ -1,10 +1,11 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import UnifiedColorPopover from "./components/UnifiedColorPopover";
 import PosterCover from "./components/PosterCover";
 import { usePosterExport, type ExportVersion } from "./hooks/usePosterExport";
 import { withTimeout } from "../lib/async/withTimeout";
+import { coveredByPosterCore } from "../lib/export/posterFontCoverage";
 import { beautifyArticle } from "../lib/beautify/beautifyArticle";
 import { layoutClassName } from "../lib/layouts/layoutClasses";
 import { LAYOUT_PRESETS, LAYOUT_STYLE_KEYS } from "../lib/layouts/layoutPresets";
@@ -140,6 +141,10 @@ const POSTER_FONT_FAMILIES: Record<FontKey, string> = {
   serif: '"Zhepage Source Han Serif"',
   sans: '"Zhepage Source Han Sans"',
 };
+const POSTER_CORE_FAMILIES: Record<FontKey, string> = {
+  serif: '"Zhepage Han Serif Core"',
+  sans: '"Zhepage Han Sans Core"',
+};
 const POSTER_FONT_SAMPLE = "折页长鑫科技行情早知道ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const makePresetId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 const DEFAULT_HTML = `
@@ -170,16 +175,15 @@ function escapeHtml(value: string) {
   })[character] || character);
 }
 
-async function waitForPosterFonts(fonts: FontKey[]) {
+async function waitForPosterFonts(families: readonly string[]) {
   if (typeof document === "undefined" || !document.fonts) return;
-  const uniqueFonts = [...new Set(fonts)];
+  const uniqueFonts = [...new Set(families)];
   const declarations = uniqueFonts.flatMap((font) => [
-    `400 34px ${POSTER_FONT_FAMILIES[font]}`,
-    `900 112px ${POSTER_FONT_FAMILIES[font]}`,
+    `400 34px ${font}`,
+    `900 112px ${font}`,
   ]);
-  await Promise.all(declarations.map((declaration) => document.fonts.load(declaration, POSTER_FONT_SAMPLE)));
-  await document.fonts.ready;
-  if (!declarations.every((declaration) => document.fonts.check(declaration, POSTER_FONT_SAMPLE))) {
+  const matches = await withTimeout(Promise.all(declarations.map((declaration) => document.fonts.load(declaration, POSTER_FONT_SAMPLE))), 45000, "思源字体加载超时");
+  if (matches.some((faces) => faces.length === 0) || !declarations.every((declaration) => document.fonts.check(declaration, POSTER_FONT_SAMPLE))) {
     throw new Error("思源字体未能完整加载");
   }
 }
@@ -287,7 +291,7 @@ export default function Home() {
   const [draftSyncMounted, setDraftSyncMounted] = useState(false);
   const [draftSyncOpen, setDraftSyncOpen] = useState(false);
   const draftSyncTriggerRef = useRef<HTMLButtonElement>(null);
-  const [posterFontsReady, setPosterFontsReady] = useState(false);
+  const [posterFontStatus, setPosterFontStatus] = useState<{ key: string; status: "ready" | "failed" } | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Array<HTMLElement | null>>([]);
   const paginationVersionRef = useRef(0);
@@ -314,9 +318,30 @@ export default function Home() {
     return beautifyArticle(articleHtml, { numberedDotStyle }).html;
   }, [articleHtml, autoStructure, layoutStyle, manualTypesetPreview, numberedDotStyle, previewPresentation]);
   const paginationHtml = `${firstPageHtml}${replaceLeadCardPlaceholders(presentationArticleHtml, leadCardHtml)}${riskNoteHtml}`;
+  const deferredFontHtml = useDeferredValue(paginationHtml);
+  const fontText = useMemo(() => {
+    const content = typeof DOMParser === "undefined" ? "" : new DOMParser().parseFromString(deferredFontHtml, "text/html").body.textContent || "";
+    return (POSTER_FONT_SAMPLE + content + title + subtitle + pageBrand + footerText + labName + coverCredit).replace(/\s/g, "");
+  }, [deferredFontHtml, title, subtitle, pageBrand, footerText, labName, coverCredit]);
+  const useCoreFonts = useMemo(() => coveredByPosterCore(fontText), [fontText]);
+  const fontFamilies = useCoreFonts ? POSTER_CORE_FAMILIES : POSTER_FONT_FAMILIES;
+  // Components such as footers and publication cards use both faces
+  // irrespective of the selected title and body fonts.
+  const posterFamilies = useMemo(() => [fontFamilies.serif, fontFamilies.sans], [fontFamilies]);
+  const posterFontKey = posterFamilies.join(":");
+  // Wait for initial restore before either the UI or preview can request a face.
+  // A draft with uncommon glyphs then fetches the complete fonts, not both sets.
+  const fontSelectionReady = workspaceReady && (posterFontStatus !== null || deferredFontHtml === paginationHtml);
+  const workspaceFontStyle = {
+    "--font-source-han-sans": `${fontFamilies.sans}, "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif`,
+    "--font-source-han-serif": `${fontFamilies.serif}, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif`,
+    fontFamily: "var(--font-source-han-sans)",
+  } as React.CSSProperties;
+  const posterFontsReady = deferredFontHtml === paginationHtml && posterFontStatus?.key === posterFontKey && posterFontStatus.status === "ready";
+  const posterFontsFailed = posterFontStatus?.key === posterFontKey && posterFontStatus.status === "failed";
   const paginationInputKey = useMemo(() => JSON.stringify([
-    paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision,
-  ]), [paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision]);
+    paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision, posterFontKey,
+  ]), [paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision, posterFontKey]);
   const paginationError = paginationState.inputKey === paginationInputKey && paginationState.status === "error" ? paginationState.error : "";
   const paginationReady = posterFontsReady && paginationState.inputKey === paginationInputKey && paginationState.status === "ready";
   // Keep the last preview mounted while its replacement is being measured.
@@ -331,8 +356,8 @@ export default function Home() {
   ]), [paginationInputKey, formatKey, title, subtitle, pageBrand, footerText, labName, coverCredit, paperColor, accentColor, textColor, highlightColor]);
   const { exporting, exportOne, exportAll, collectAssets } = usePosterExport({
     exportVersionRef, pageRefs, contentPages, pageOffset, totalPages,
-    format, formatKey, title, paperColor, fontKey: `${titleFont}:${bodyFont}`,
-    waitForFonts: () => waitForPosterFonts([titleFont, bodyFont]),
+    format, formatKey, title, paperColor, fontKey: `${titleFont}:${bodyFont}:${useCoreFonts ? "core" : "full"}`,
+    waitForFonts: () => waitForPosterFonts(posterFamilies),
     setShowAllPreviewPages, onNotice: setNotice,
   });
   const leadCardCount = (articleHtml.match(/lead-card-placeholder/g) || []).length;
@@ -371,23 +396,20 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    // Font readiness is an external browser resource and must be reset when
-    // the selected font family changes.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPosterFontsReady(false);
-    waitForPosterFonts([titleFont, bodyFont])
+    // Do not start work for starter content before local draft restore.
+    if (!fontSelectionReady) return;
+    // Only explicit poster faces gate layout; unrelated UI fonts may still be loading.
+    waitForPosterFonts(posterFamilies)
       .then(() => {
-        if (!cancelled) setPosterFontsReady(true);
+        if (!cancelled) setPosterFontStatus({ key: posterFontKey, status: "ready" });
       })
       .catch(() => {
-        if (cancelled) return;
-        setPosterFontsReady(true);
-        setNotice({ tone: "error", text: "思源字体加载失败，请检查网络后刷新页面" });
+        if (!cancelled) setPosterFontStatus({ key: posterFontKey, status: "failed" });
       });
     return () => {
       cancelled = true;
     };
-  }, [titleFont, bodyFont, setNotice]);
+  }, [fontSelectionReady, posterFamilies, posterFontKey]);
 
   useLayoutEffect(() => {
     exportVersionRef.current = paginationReady
@@ -459,21 +481,21 @@ export default function Home() {
         paginationFailedRef.current = noticeVersionRef.current;
       }
     };
-    const scheduleUpdate = () => {
+    const scheduleUpdate = (initial = false) => {
       if (cancelled) return;
       if (updateTimer) window.clearTimeout(updateTimer);
       const version = ++paginationVersionRef.current;
       exportVersionRef.current = null;
       setPaginationState({ inputKey: paginationInputKey, version, status: "pending", error: "" });
-      updateTimer = window.setTimeout(() => update(version), updateDelay);
+      updateTimer = window.setTimeout(() => update(version), initial ? 0 : updateDelay);
     };
-    scheduleUpdate();
-    document.fonts?.ready.then(scheduleUpdate);
+    // The initial restored draft is stable; debounce later edits and asset loads only.
+    scheduleUpdate(paginationVersionRef.current === 0);
     const parsed = new DOMParser().parseFromString(paginationHtml, "text/html");
     [...parsed.images].slice(0, 80).forEach((source) => {
       const image = new Image();
-      image.onload = scheduleUpdate;
-      image.onerror = scheduleUpdate;
+      image.onload = () => scheduleUpdate();
+      image.onerror = () => scheduleUpdate();
       image.src = source.src;
     });
     return () => {
@@ -849,7 +871,7 @@ export default function Home() {
     }
   }
   return (
-    <main className="app-shell">
+    <main className="app-shell" style={fontSelectionReady ? workspaceFontStyle : undefined}>
       <header className="topbar">
         <div className="brand-lockup">
           <span className="brand-mark">折</span>
@@ -867,7 +889,7 @@ export default function Home() {
             setDraftSyncMounted(true);
             setDraftSyncOpen(true);
           }}>同步草稿</button>
-          <button className="primary compact" onClick={exportAll} disabled={exporting || !paginationReady}>{exporting ? "处理中…" : !posterFontsReady ? "字体加载中…" : paginationError ? "排版失败" : paginationReady ? `批量导出 ${totalPages} 张` : "正在排版…"}</button>
+          <button className="primary compact" onClick={exportAll} disabled={exporting || !paginationReady}>{exporting ? "处理中…" : posterFontsFailed ? "字体加载失败" : !posterFontsReady ? "字体加载中…" : paginationError ? "排版失败" : paginationReady ? `批量导出 ${totalPages} 张` : "正在排版…"}</button>
         </div>
       </header>
 
@@ -1111,7 +1133,8 @@ export default function Home() {
             {Array.from({ length: totalPages }, (_, index) => <button key={index} type="button" className={activePreviewPage === index ? "active" : ""} onClick={() => goToPreviewPage(index)}>{index + 1}</button>)}
           </div>
 
-          {!posterFontsReady && !contentPageCount && <div className="poster-font-loading" role="status"><div><i aria-hidden="true" /><b>正在载入思源字体</b><span>字体完成后再计算分页，确保 Windows 与 macOS 一致</span></div></div>}
+          {posterFontsFailed && <div className="poster-font-loading" role="alert"><div><b>思源字体未能加载</b><span>内容仍保留。请检查网络后刷新页面；字体就绪前不会用替代字体排版或导出。</span></div></div>}
+          {!posterFontsReady && !posterFontsFailed && !contentPageCount && <div className="poster-font-loading" role="status"><div><i aria-hidden="true" /><b>正在载入思源字体</b><span>字体完成后再计算分页，确保 Windows 与 macOS 一致</span></div></div>}
           {posterFontsReady && !paginationReady && !contentPageCount && <div className="poster-font-loading" role="status"><div>
             {!paginationError && <i aria-hidden="true" />}
             <b>{paginationError ? "当前内容排版失败" : "正在排版当前内容"}</b>

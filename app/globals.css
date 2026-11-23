@@ -22,9 +22,25 @@
   font-display: block;
 }
 
+@font-face {
+  font-family: "Zhepage Han Serif Core";
+  src: url("/fonts/zhepage-han-serif-core-7dcb7b74cbb2.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Zhepage Han Sans Core";
+  src: url("/fonts/zhepage-han-sans-core-05d4b6146cb7.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: block;
+}
+
 :root {
-  --font-source-han-sans: "Zhepage Source Han Sans", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
-  --font-source-han-serif: "Zhepage Source Han Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  --font-source-han-sans: "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-source-han-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
   --ink: #20242b;
   --muted: #68707d;
   --paper: #fff7f7;
