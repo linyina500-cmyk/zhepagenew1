@@ -330,13 +330,17 @@ test("risk confirmation regenerates only the existing last page, preserving body
 
 test("publication card and QR survive editable last-page export and risk confirmation", async ({ page, browserName }) => {
   test.setTimeout(180_000);
-  await page.evaluate(() => localStorage.setItem("zhepage-workspace-v2", JSON.stringify({
+  // Seed the incoming page after the previous workbench has finished saving.
+  await page.addInitScript((draft) => {
+    if (window === window.top) localStorage.setItem("zhepage-workspace-v2", JSON.stringify(draft));
+  }, {
     version: 2, title: "刊物末页兼容性", firstPageContent: false, autoStructure: false,
     formatKey: "xiaohongshu", showRiskNote: true, bottomReserve: 180,
     articleHtml: '<p>正文与刊物完整保留。</p><div class="lead-card-placeholder">PDF 刊物领取卡</div>',
     publicationName: "智能制造产业观察与关键方向",
-  })));
+  });
   await page.reload();
+  await expect(page.locator("#poster-title")).toHaveValue("刊物末页兼容性");
   await expectPreviewReady(page);
   await page.locator("#qr-upload").setInputFiles({ name: "publication-qr.png", mimeType: "image/png", buffer: makePng(17, 193, 137) });
   await expectPreviewReady(page);
