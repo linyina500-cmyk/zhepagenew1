@@ -20,4 +20,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
+      - run: python build/pack-poster-fonts.py fonts.zip --check
       - run: node build/windows-font-check.mjs
+        env:
+          EXPECT_SHARDS: "1"

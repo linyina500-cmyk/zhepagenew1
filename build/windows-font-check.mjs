@@ -11,8 +11,8 @@ const fullFont = /\/source-han-(sans|serif)-sc-vf\.woff2$/i;
 function instrument(sample) {
   if (window !== window.top) return;
   localStorage.setItem("zhepage-guide-seen-v1", "1");
-  if (sample !== "default") {
-    const suffix = sample === "rare" ? "①→℃龘" : "";
+  if (sample !== "default" && !localStorage.getItem("zhepage-workspace-v2")) {
+    const suffix = sample === "ordinary" ? "" : "①→℃龘";
     localStorage.setItem("zhepage-workspace-v2", JSON.stringify({
       version: 2, titleFont: "serif", bodyFont: "sans",
       title: "长鑫科技 ABC 2026" + suffix,
@@ -74,6 +74,10 @@ async function check(browser, sample) {
   try {
     result.stage = "navigation";
     if (offlineFile) result.htmlBytes = (await stat(offlineFile)).size;
+    if (sample === "local") {
+      result.blocked = 0;
+      await page.route("**/fonts/*.woff2", route => { result.blocked++; return route.abort(); });
+    }
     await page.addInitScript(instrument, sample);
     const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 60000 });
     if (!offlineFile) assert(response.ok() && page.url() === target);
@@ -82,6 +86,16 @@ async function check(browser, sample) {
     await page.locator(".ProseMirror[contenteditable=true]").first().waitFor();
     await page.locator("#poster-title").click();
     result.titleClickMs = await page.evaluate(() => Math.round(performance.now()));
+    if (sample === "local") {
+      result.stage = "import";
+      await page.locator(".poster-font-loading[role=alert]").waitFor();
+      await page.getByLabel("选择折页字体包").setInputFiles("fonts.zip");
+      await page.locator(".top-actions .primary:enabled").waitFor();
+      result.beforeReload = result.blocked;
+      assert(result.beforeReload > 0);
+      result.blocked = 0;
+      await page.reload();
+    }
     result.stage = "preview";
     await page.waitForFunction(() => document.querySelector(".top-actions .primary:enabled, .poster-font-loading[role=alert]") !== null,
       null, { timeout: 135000 });
@@ -89,7 +103,7 @@ async function check(browser, sample) {
     const preview = page.locator('.poster-grid[aria-busy="false"] .poster-page').first();
     await preview.waitFor();
     if (sample !== "default") {
-      const suffix = sample === "rare" ? "①→℃龘" : "";
+      const suffix = sample === "ordinary" ? "" : "①→℃龘";
       await preview.getByText("常用字可以快速加载。Hello world!" + suffix, { exact: true }).first().waitFor();
     }
     result.previewPages = await page.locator(".poster-grid .poster-page").count();
@@ -114,6 +128,10 @@ async function check(browser, sample) {
       assert(result.embedded.some(name => name.includes("Serif")));
     }
     if (expectShards) assert.equal(result.fullRequests, 0);
+    if (sample === "local") assert.equal(result.blocked, 0);
+    if (sample === "rare" || sample === "local") {
+      for (const id of ["S01", "S27"]) assert(result.embedded.some(name => name.endsWith(id)));
+    }
     assert.equal(result.pageErrors, 0);
     result.stage = "passed";
   } catch (error) {
@@ -129,7 +147,7 @@ async function check(browser, sample) {
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   console.log(JSON.stringify({ platform: process.platform, chrome: browser.version() }));
-  for (const sample of ["default", "ordinary", "rare"]) await check(browser, sample);
+  for (const sample of ["default", "ordinary", "rare", "local"]) await check(browser, sample);
 } finally {
   await browser.close();
 }
