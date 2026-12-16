@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 async function render(pathname = "/") {
@@ -156,21 +156,21 @@ test("keeps the requested production defaults", async () => {
   assert.match(guide, /批量导出/);
 });
 
-test("ships self-hosted full and core Source Han fonts for stable cross-platform pagination", async () => {
-  for (const [name, minBytes] of [
-    ["source-han-serif-sc-vf.woff2", 20_000_000],
-    ["source-han-sans-sc-vf.woff2", 13_000_000],
-    ["zhepage-han-serif-core-7dcb7b74cbb2.woff2", 2_000_000],
-    ["zhepage-han-sans-core-05d4b6146cb7.woff2", 1_500_000],
-  ]) {
+test("ships only content-addressed core and supplemental fonts", async () => {
+  const { loadDomModule } = await import("./helpers/load-dom-module.mjs");
+  const { archiveEntries } = loadDomModule("lib/export/fontArchive.ts");
+  const { posterPacks } = loadDomModule("lib/export/posterPacks.ts");
+  const names = (await readdir(new URL("../public/fonts/", import.meta.url))).filter(n => n.endsWith(".woff2")).sort();
+  assert.deepEqual(names, archiveEntries.map(([name]) => name).sort());
+  assert.deepEqual(names, ["zhepage-han-serif-core-7dcb7b74cbb2.woff2", "zhepage-han-sans-core-05d4b6146cb7.woff2",
+    ...Object.values(posterPacks).flatMap(p => [p.sans, p.serif])].sort());
+  for (const name of names) {
     const bytes = await readFile(new URL(`../public/fonts/${name}`, import.meta.url));
-    assert.ok(bytes.length > minBytes, name);
+    assert.ok(bytes.length < (name.includes("-core-") ? 2_600_000 : 1_000_000), name);
     assert.equal(bytes.toString("ascii", 0, 4), "wOF2", name);
     assert.equal(bytes.readUInt32BE(8), bytes.length, `truncated WOFF2: ${name}`);
-    if (name.includes("-core-")) {
-      const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-      assert.ok(name.endsWith(`-${digest}.woff2`), `stale font cache key: ${name}`);
-    }
+    const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+    assert.ok(name.endsWith(`-${digest}.woff2`), `stale font cache key: ${name}`);
   }
   const [headers, license] = await Promise.all([
     readFile(new URL("../public/_headers", import.meta.url), "utf8"),

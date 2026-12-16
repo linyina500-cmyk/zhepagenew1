@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 
 test("an unavailable editor chunk leaves the restored title, import options and preview usable", async ({ page }) => {
   await page.addInitScript(() => {
@@ -59,7 +60,9 @@ test("a failed poster font leaves the restored draft intact and never exports fa
   await expect(preview.locator(".article-flow")).toContainText("字体失败不会覆盖此测试稿件。");
 });
 
-test("common drafts load only the core fonts; an uncommon glyph uses the original complete faces", async ({ page }) => {
+test("core, symbols and rare characters add only the required font pairs", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => { if (request.url().endsWith(".woff2")) requests.push(request.url()); });
   await page.addInitScript(() => {
     localStorage.setItem("zhepage-guide-seen-v1", "1");
     const key = "zhepage-workspace-v2";
@@ -77,10 +80,22 @@ test("common drafts load only the core fonts; an uncommon glyph uses the origina
   await expect(exportButton).toBeEnabled();
   expect(await loadedFamilies()).toEqual(expect.arrayContaining(["Zhepage Han Serif Core", "Zhepage Han Sans Core"]));
   expect((await loadedFamilies()).some((name) => name.includes("Source Han"))).toBe(false);
+  expect(requests).toHaveLength(2);
+  await page.locator("#poster-title").fill("长鑫科技\u200b📈");
+  await expect(page.locator(".poster-grid")).toContainText("📈");
+  expect(requests).toHaveLength(2);
   await page.getByLabel("醒目标题", { exact: true }).fill("长鑫科技与龘");
   await expect(page.locator(".poster-grid")).toContainText("长鑫科技与龘");
   await expect(exportButton).toBeEnabled();
-  expect(await loadedFamilies()).toEqual(expect.arrayContaining(["Zhepage Source Han Serif", "Zhepage Source Han Sans"]));
+  expect(requests).toHaveLength(4);
+  expect(await loadedFamilies()).toEqual(expect.arrayContaining(["Zhepage Han Serif S27", "Zhepage Han Sans S27"]));
+  await page.locator("#poster-title").fill("①→℃龘");
+  await expect(page.locator(".poster-grid")).toContainText("①→℃龘");
+  expect(requests).toHaveLength(6);
+  expect(requests.every(path => path.includes("/fonts/zhepage-"))).toBe(true);
+  const bytes = await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(r => r.name.endsWith(".woff2")).reduce((sum, r) => sum + (r as PerformanceResourceTiming).encodedBodySize, 0));
+  expect(bytes).toBeLessThan(6_000_000);
 });
 
 test("a stalled download leaves editing available and only the latest draft can be exported", async ({ page }) => {
@@ -106,7 +121,7 @@ test("a stalled download leaves editing available and only the latest draft can 
   await expect(page.locator(".poster-grid")).toContainText("加载时写入的正文 ABC");
 });
 
-test("an offline change to full fonts preserves the draft and recovers on reconnect", async ({ page, context }) => {
+test("an offline change to a new supplement preserves the draft and recovers on reconnect", async ({ page, context }) => {
   await page.addInitScript(() => {
     localStorage.setItem("zhepage-guide-seen-v1", "1");
     localStorage.setItem("zhepage-workspace-v2", JSON.stringify({
@@ -129,6 +144,36 @@ test("an offline change to full fonts preserves the draft and recovers on reconn
   await expect(download).toBeEnabled();
   await expect(page.locator(".poster-grid")).toContainText("断网后 龘");
   await expect(page.locator(".poster-grid")).toContainText("断网期间继续编辑");
+});
+
+test("a local pack recovers a blocked draft and persists without any font traffic", async ({ page }, info) => {
+  const zip = info.outputPath("fonts.zip");
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["build/pack-poster-fonts.py", zip, "--check"]);
+  await page.addInitScript(() => {
+    localStorage.setItem("zhepage-guide-seen-v1", "1");
+    if (!localStorage.getItem("zhepage-workspace-v2")) localStorage.setItem("zhepage-workspace-v2", JSON.stringify({
+      version: 2, formatKey: "portrait", title: "①→℃龘", articleHtml: "<p>保留原稿</p>",
+    }));
+  });
+  let requests = 0;
+  await page.route("**/fonts/*.woff2", route => { requests++; return route.abort(); });
+  await page.goto("/");
+  await expect(page.locator(".poster-font-loading[role=alert]")).toBeVisible();
+  const input = page.getByLabel("选择折页字体包");
+  await input.setInputFiles({ name: "bad.zip", mimeType: "application/zip", buffer: Buffer.from("bad") });
+  await expect(page.locator(".poster-font-loading")).toContainText("无需解压");
+  await input.setInputFiles(zip);
+  const grid = page.locator(".poster-grid");
+  await expect(grid).toContainText("保留原稿");
+  await expect(grid).toContainText("①→℃龘");
+  await expect(page.locator(".top-actions .primary")).toBeEnabled();
+  requests = 0;
+  await page.reload();
+  await expect(grid).toContainText("①→℃龘");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出第 1 页", exact: true }).click();
+  expect(await (await pending).failure()).toBeNull();
+  expect(requests).toBe(0);
 });
 
 test("single-page PNG embeds both preview faces without fetching them again", async ({ page }) => {

@@ -6,7 +6,8 @@ import PosterCover from "./components/PosterCover";
 import { usePosterExport, type ExportVersion } from "./hooks/usePosterExport";
 import { withTimeout } from "../lib/async/withTimeout";
 import { interruptPosterDownloads, loadPosterFonts, POSTER_FAMILIES } from "../lib/export/posterFonts";
-import { coveredByPosterCore } from "../lib/export/posterFontCoverage";
+import { posterFontKeyFor } from "../lib/export/posterSelection";
+import { importLocalFonts } from "../lib/export/localPosterFonts";
 import { beautifyArticle } from "../lib/beautify/beautifyArticle";
 import { layoutClassName } from "../lib/layouts/layoutClasses";
 import { LAYOUT_PRESETS, LAYOUT_STYLE_KEYS } from "../lib/layouts/layoutPresets";
@@ -170,13 +171,11 @@ function escapeHtml(value: string) {
   })[character] || character);
 }
 
-type FontKind = keyof typeof POSTER_FAMILIES;
-
-function posterFontStyle(kind: FontKind) {
-  const { sans, serif } = POSTER_FAMILIES[kind];
+function posterFontStyle(kind: string) {
+  const names = (face: FontKey) => kind.split(",").map(id => '"' + POSTER_FAMILIES[id][face] + '"').join(", ");
   return {
-    "--font-source-han-sans": `"${sans}", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif`,
-    "--font-source-han-serif": `"${serif}", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif`,
+    "--font-source-han-sans": `${names("sans")}, "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif`,
+    "--font-source-han-serif": `${names("serif")}, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif`,
     fontFamily: "var(--font-source-han-sans)",
   } as React.CSSProperties;
 }
@@ -297,10 +296,13 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
   const [draftSyncMounted, setDraftSyncMounted] = useState(false);
   const [draftSyncOpen, setDraftSyncOpen] = useState(false);
   const draftSyncTriggerRef = useRef<HTMLButtonElement>(null);
-  const [posterFontStatus, setPosterFontStatus] = useState<{ key: FontKind; status: "ready" | "failed" | "slow" } | null>(null);
+  const [posterFontStatus, setPosterFontStatus] = useState<{ key: string; status: "ready" | "failed" | "slow" } | null>(null);
   const [fontAttempt, setFontAttempt] = useState(0);
-  const restartFontRef = useRef<FontKind | null>(null);
-  const [previewFont, setPreviewFont] = useState<FontKind>("core");
+  const restartFontRef = useRef(false);
+  const fontFile = useRef<HTMLInputElement>(null);
+  const [installingFonts, setInstallingFonts] = useState(false);
+  const [installStatus, setInstallStatus] = useState("");
+  const [previewFont, setPreviewFont] = useState("core");
   const measureRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Array<HTMLElement | null>>([]);
   const paginationVersionRef = useRef(0);
@@ -328,16 +330,14 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
   }, [articleHtml, autoStructure, layoutStyle, manualTypesetPreview, numberedDotStyle, previewPresentation]);
   const paginationHtml = `${firstPageHtml}${replaceLeadCardPlaceholders(presentationArticleHtml, leadCardHtml)}${riskNoteHtml}`;
   const deferredFontHtml = useDeferredValue(paginationHtml);
-  // Only visible copy should trigger a download of the complete fonts.
+  // Select supplements only for text that appears in the poster.
   const footer = footerText.trim() || labName.trim();
   const coverText = firstPageContent ? "" : title + subtitle + labName + (layoutStyle === "dataIndex" ? "" : coverCredit);
   const posterFontKey = useMemo(() => {
     if (!workspaceReady) return "core";
     const content = typeof DOMParser === "undefined" ? "" : new DOMParser().parseFromString(deferredFontHtml, "text/html").body.textContent || "";
-    return coveredByPosterCore((content + pageBrand + footer + coverText).replace(/\s/g, "")) ? "core" : "full";
+    return posterFontKeyFor(content + pageBrand + footer + coverText);
   }, [workspaceReady, deferredFontHtml, pageBrand, footer, coverText]);
-  // Restore the draft before starting network requests for either font pair.
-  const fontSelectionReady = workspaceReady && (posterFontStatus !== null || deferredFontHtml === paginationHtml);
   const posterStyle = {
     "--poster-paper": paperColor,
     "--poster-accent": accentColor,
@@ -409,10 +409,34 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
   }, []);
 
   const retryFonts = useCallback(() => {
-    restartFontRef.current = posterFontsSlow ? posterFontKey : null;
+    restartFontRef.current = posterFontsSlow;
     setPosterFontStatus(null);
     setFontAttempt((attempt) => attempt + 1);
-  }, [posterFontKey, posterFontsSlow]);
+  }, [posterFontsSlow]);
+
+  async function installFonts(file: File) {
+    setInstallingFonts(true);
+    setInstallStatus("");
+    try {
+      await importLocalFonts(file);
+      restartFontRef.current = true;
+      setPosterFontStatus(null);
+      setFontAttempt(attempt => attempt + 1);
+      setInstallStatus("已保存到当前浏览器，后续排版优先使用本机字体。");
+      setNotice({ tone: "success", text: "本机字体包已导入" });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "字体包导入失败";
+      setInstallStatus(text);
+      setNotice({ tone: "error", text });
+    } finally {
+      setInstallingFonts(false);
+    }
+  }
+
+  const importFontsButton = <button type="button" className="smart-pagination-button"
+    disabled={installingFonts} onClick={() => fontFile.current?.click()}>
+    {installingFonts ? "正在保存字体…" : "导入本机字体包"}
+  </button>;
 
   useEffect(() => {
     if (!posterFontsFailed && !posterFontsSlow) return;
@@ -421,10 +445,10 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
   }, [posterFontsFailed, posterFontsSlow, retryFonts]);
 
   useEffect(() => {
-    if (!fontSelectionReady) return;
+    if (!workspaceReady) return;
     // Abort after cleanup so the old rejection cannot erase an import notice.
-    if (restartFontRef.current === posterFontKey) interruptPosterDownloads(posterFontKey);
-    restartFontRef.current = null;
+    if (restartFontRef.current) interruptPosterDownloads(posterFontKey);
+    restartFontRef.current = false;
     let cancelled = false;
     const slowTimer = window.setTimeout(() => {
       setPosterFontStatus({ key: posterFontKey, status: "slow" });
@@ -447,7 +471,7 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
       cancelled = true;
       window.clearTimeout(slowTimer);
     };
-  }, [fontSelectionReady, posterFontKey, fontAttempt, setNotice]);
+  }, [workspaceReady, posterFontKey, fontAttempt, setNotice]);
 
   useLayoutEffect(() => {
     exportVersionRef.current = paginationReady
@@ -1002,6 +1026,13 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
 
           <section className="control-section">
             <span className="eyebrow">04 · 视觉样式</span>
+            <input hidden ref={fontFile} type="file" accept=".zip" aria-label="选择折页字体包" onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void installFonts(file);
+            }} />
+            <div className="pagination-actions">{importFontsButton}</div>
+            <small className="theme-linkage-note" aria-live="polite">{installStatus || "可直接选择折页字体包 ZIP，无需解压。字体仅存当前浏览器。"}</small>
             <div className="visual-style-heading"><b>排版风格</b><span>排版与配色可自由组合</span></div>
             <div className="layout-style-grid" aria-label="排版风格">
               {LAYOUT_STYLE_KEYS.map((key) => {
@@ -1170,11 +1201,15 @@ export default function Home({ staticShell = true }: { staticShell?: boolean }) 
             <b>思源字体未能加载</b>
             <span>可以继续编辑。联网后会自动重试，字体就绪后再分页和导出。</span>
             <button type="button" className="smart-pagination-button" onClick={retryFonts}>重新加载字体</button>
+            {importFontsButton}
+            {installStatus && <span>{installStatus}</span>}
           </div></div>}
           {!posterFontsReady && !posterFontsFailed && (!contentPageCount || posterFontsSlow) && <div className="poster-font-loading" role="status"><div>
             <i aria-hidden="true" /><b>{posterFontsSlow ? "字体下载较慢，仍在加载" : "正在载入思源字体"}</b>
-            <span>{posterFontKey === "full" ? "稿件中有非常用字，正在加载完整字库。" : ""}可以先编辑或导入正文，字体就绪后会自动分页。</span>
+            <span>{posterFontKey !== "core" ? "正在补齐本稿用到的字形。" : ""}可以先编辑或导入正文，字体就绪后会自动分页。</span>
             {posterFontsSlow && <button type="button" className="smart-pagination-button" onClick={retryFonts}>重新加载字体</button>}
+            {posterFontsSlow && importFontsButton}
+            {posterFontsSlow && installStatus && <span>{installStatus}</span>}
           </div></div>}
           {posterFontsReady && !paginationReady && !contentPageCount && <div className="poster-font-loading" role="status"><div>
             {!paginationError && <i aria-hidden="true" />}

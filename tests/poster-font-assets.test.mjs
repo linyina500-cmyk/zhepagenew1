@@ -71,36 +71,37 @@ test("preview registers each core face once and export lazily embeds the same by
   assert.equal(registered.length, 2);
 });
 
-test("failures reload only the failed full face, late decodes never register, and encoding can retry locally", async (t) => {
+test("failures reload only the failed supplement, late decodes never register, and encoding can retry locally", async (t) => {
   const registered = installFonts(t);
-  const { sans, serif } = POSTER_FAMILIES.full;
+  const { sans, serif } = POSTER_FAMILIES.S01;
+  const { S01 } = loadDomModule("lib/export/posterPacks.ts").posterPacks;
   const fetchFont = t.mock.method(globalThis, "fetch", async (url) => new Response(url));
   fetchFont.mock.mockImplementationOnce(async () => new Response(null, { status: 404 }));
-  await assert.rejects(loadPosterFonts("full"), /404/);
+  await assert.rejects(loadPosterFonts("S01"), /404/);
   fetchFont.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
-  await assert.rejects(loadPosterFonts("full"), /offline/);
+  await assert.rejects(loadPosterFonts("S01"), /offline/);
   fetchFont.mock.mockImplementationOnce(async () => new Response(null));
-  await assert.rejects(loadPosterFonts("full"), /corrupt font/);
+  await assert.rejects(loadPosterFonts("S01"), /corrupt font/);
   assert.deepEqual(registered.map((face) => face.family), [serif]);
 
   const delayed = Promise.withResolvers();
   const load = t.mock.method(FontFace.prototype, "load", () => delayed.promise);
   const schedule = window.setTimeout.bind(window);
   const timer = t.mock.method(window, "setTimeout", (fn) => schedule(fn, 0));
-  await assert.rejects(loadPosterFonts("full"), /超时/);
+  await assert.rejects(loadPosterFonts("S01"), /超时/);
   assert.equal(timer.mock.calls[0].arguments[1], 120_000);
   assert.ok(fetchFont.mock.calls.at(-1).arguments[1].signal.aborted);
   timer.mock.restore();
   load.mock.restore();
-  await loadPosterFonts("full");
+  await loadPosterFonts("S01");
   delayed.resolve();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(registered.map((face) => face.family), [serif, sans]);
   const requests = fetchFont.mock.calls.map(({ arguments: [url, options] }) => [url, options.cache]);
   assert.deepEqual(requests, [
-    ["/fonts/source-han-sans-sc-vf.woff2", "force-cache"],
-    ["/fonts/source-han-serif-sc-vf.woff2", "force-cache"],
-    ...Array(4).fill(["/fonts/source-han-sans-sc-vf.woff2", "reload"]),
+    ["/fonts/" + S01.sans, "force-cache"],
+    ["/fonts/" + S01.serif, "force-cache"],
+    ...Array(4).fill(["/fonts/" + S01.sans, "reload"]),
   ]);
 
   const read = t.mock.method(FileReader.prototype, "readAsDataURL", () => {});
