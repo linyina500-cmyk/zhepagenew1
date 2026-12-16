@@ -1,16 +1,25 @@
 import { withTimeout } from "../async/withTimeout";
+import { posterPacks } from "./posterPacks";
+import { localPosterFont } from "./localPosterFonts";
 
-export const POSTER_FAMILIES = {
+export const POSTER_FAMILIES: Record<string, { sans: string; serif: string }> = {
   core: { sans: "Zhepage Han Sans Core", serif: "Zhepage Han Serif Core" },
-  full: { sans: "Zhepage Source Han Sans", serif: "Zhepage Source Han Serif" },
-} as const;
+};
 
-const files = {
+const files: Record<string, string> = {
   [POSTER_FAMILIES.core.sans]: "/fonts/zhepage-han-sans-core-05d4b6146cb7.woff2",
   [POSTER_FAMILIES.core.serif]: "/fonts/zhepage-han-serif-core-7dcb7b74cbb2.woff2",
-  [POSTER_FAMILIES.full.sans]: "/fonts/source-han-sans-sc-vf.woff2",
-  [POSTER_FAMILIES.full.serif]: "/fonts/source-han-serif-sc-vf.woff2",
 };
+for (const [id, pack] of Object.entries(posterPacks)) {
+  const pair = { sans: "Zhepage Han Sans " + id, serif: "Zhepage Han Serif " + id };
+  POSTER_FAMILIES[id] = pair;
+  files[pair.sans] = "/fonts/" + pack.sans;
+  files[pair.serif] = "/fonts/" + pack.serif;
+}
+
+function familiesFor(key: string) {
+  return key.split(",").flatMap(id => Object.values(POSTER_FAMILIES[id]));
+}
 const weight = "200 900";
 type Family = keyof typeof files;
 type LoadedFont = { source: Blob | Promise<string> };
@@ -22,8 +31,8 @@ const fonts = new Map<Family, FontRequest | null>();
 
 // Explicit retries may interrupt a stalled transfer. Never discard a decoded
 // face, or let a late response displace the new attempt.
-export function interruptPosterDownloads(kind: keyof typeof POSTER_FAMILIES) {
-  for (const family of Object.values(POSTER_FAMILIES[kind])) {
+export function interruptPosterDownloads(kind: string) {
+  for (const family of familiesFor(kind)) {
     const request = fonts.get(family);
     if (!request?.controller) continue;
     fonts.set(family, null);
@@ -32,7 +41,7 @@ export function interruptPosterDownloads(kind: keyof typeof POSTER_FAMILIES) {
 }
 
 async function fetchFont(family: Family, cache: RequestCache, signal: AbortSignal) {
-  const response = await fetch(files[family], { cache, signal });
+  const response = await localPosterFont(files[family]) ?? await fetch(files[family], { cache, signal });
   if (!response.ok) throw new Error(`思源字体下载失败（${response.status}）`);
   const data = await response.blob();
   signal.throwIfAborted();
@@ -77,8 +86,15 @@ function loadFamily(family: Family): Promise<LoadedFont> {
   return loading;
 }
 
-export async function loadPosterFonts(kind: "core" | "full"): Promise<void> {
-  await Promise.all(Object.values(POSTER_FAMILIES[kind]).map(loadFamily));
+export async function loadPosterFonts(kind: string): Promise<void> {
+  const needed = familiesFor(kind);
+  for (const [family, request] of fonts) {
+    if (request?.controller && !needed.includes(family)) {
+      fonts.delete(family);
+      request.controller.abort();
+    }
+  }
+  await Promise.all(needed.map(loadFamily));
 }
 
 async function encodeFont(family: Family, blob: Blob) {
@@ -105,7 +121,7 @@ async function embedFamily(family: Family): Promise<string> {
   const font = await loadFamily(family);
   const blob = font.source;
   if (!(blob instanceof Blob)) return blob;
-  // Keep only one representation after encoding, even for the 21 MB serif.
+  // Keep only one representation after encoding.
   font.source = encodeFont(family, blob).catch((error) => {
     font.source = blob;
     throw error;

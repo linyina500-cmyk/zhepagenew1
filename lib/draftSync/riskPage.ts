@@ -1,5 +1,5 @@
 import { createStepWaiter } from "./createStepWaiter";
-import { coveredByPosterCore } from "../export/posterFontCoverage";
+import { posterFontKeyFor } from "../export/posterSelection";
 import { POSTER_FAMILIES } from "../export/posterFonts";
 import type { DraftImage } from "./types";
 
@@ -145,9 +145,11 @@ export async function renderRiskPage(note: RiskNote, source: DraftImage, signal?
     if (frameDoc.fonts) {
       // Saved templates are offline snapshots. A platform-only edit can add
       // characters that were absent when the original fonts were selected.
-      if (note.enabled && !coveredByPosterCore((note.title + note.text).replace(/\s/g, ""))) {
+      if (note.enabled) {
         const embedded = new Set(Array.from(frameDoc.fonts, face => face.family.replace(/["']/g, "")));
-        if (Object.values(POSTER_FAMILIES.core).some(family => embedded.has(family))) {
+        const needed = posterFontKeyFor(note.title + note.text).split(",").slice(1);
+        if (needed.some(id => (["sans", "serif"] as const).some(face =>
+          embedded.has(POSTER_FAMILIES.core[face]) && !embedded.has(POSTER_FAMILIES[id][face])))) {
           throw new Error("末页字体不含风险提示中的部分字符。请换用常用字，或回到编辑器填写这段风险提示后重新生成图片。");
         }
       }
