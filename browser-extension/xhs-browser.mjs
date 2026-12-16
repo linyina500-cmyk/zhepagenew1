@@ -19,8 +19,8 @@ export class XhsError extends Error {
   constructor(message, status = 409) { super(message); this.name = "XhsError"; this.status = status; }
 }
 const hexHash = async (value) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-export function createXhsBrowser({ store, chromeApi = globalThis.chrome, timeoutMs = 60_000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
-  if (!store || !chromeApi?.tabs || !chromeApi?.scripting || !chromeApi?.storage?.session) throw new TypeError("小红书扩展配置不完整");
+export function createXhsBrowser({ chromeApi = globalThis.chrome, timeoutMs = 60_000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  if (!chromeApi?.tabs || !chromeApi?.scripting || !chromeApi?.storage?.session) throw new TypeError("小红书扩展配置不完整");
   async function newTab(url, active = false) {
     const tab = await chromeApi.tabs.create({ url, active });
     if (!Number.isInteger(tab.id)) throw new XhsError("小红书标签页未能打开，请重新点击登录。", 503);
@@ -184,7 +184,7 @@ export function createXhsBrowser({ store, chromeApi = globalThis.chrome, timeout
     async openLogin() {
       // Always create a new tab. Never navigate the user's existing editor or
       // an old extension tab that might now contain unsaved manual changes.
-      const ref = await newTab(HOME, true); await store.set("xhs:login-tab", ref);
+      const ref = await newTab(HOME, true);
       return readAccount(ref);
     },
     async prepare(record, update) {

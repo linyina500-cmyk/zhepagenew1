@@ -93,7 +93,7 @@ export default function XiaohongshuDraftPanel({ draft, contentReady, contentChec
     {account && <section className="draft-sync-service"><h3>保存到小红书</h3><p>共 {draft.images.length} 张图片，按当前顺序保存。草稿保存在当前 Chrome 的小红书创作平台中。</p>
       {contentCheck}
       {receipt && !pending && <label className="draft-sync-check"><input type="checkbox" checked={allowNew} disabled={busy} onChange={(event) => setAllowNew(event.target.checked)} /><span>另存一份新草稿，保留上次内容</span></label>}
-      <button type="button" className="primary" disabled={busy || !account || !contentReady || pending || Boolean(receipt && !allowNew)} onClick={submit}>同步到小红书草稿箱</button>
+      <button type="button" className="primary" disabled={busy || !contentReady || pending || Boolean(receipt && !allowNew)} onClick={submit}>同步到小红书草稿箱</button>
     </section>}
     {feedback && <p className="draft-sync-message" role="status">{feedback}</p>}
   </div>;

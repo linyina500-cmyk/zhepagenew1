@@ -18,9 +18,9 @@ async function mount(t, html) {
   const Component = loadDomModule("app/components/ZhepageEditor.tsx").default;
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container), changes = [];
+  const root = createRoot(container);
   await React.act(async () => {
-    root.render(React.createElement(Component, { html, revision: 0, accentColor: "#cc2244", highlightColor: "#ffeebb", onChange: (value) => changes.push(value), onNotice() {} }));
+    root.render(React.createElement(Component, { html, revision: 0, accentColor: "#cc2244", highlightColor: "#ffeebb", onChange() {}, onNotice() {} }));
   });
   t.after(async () => { await React.act(async () => root.unmount()); dom.window.close(); globalThis.IS_REACT_ACT_ENVIRONMENT = previous; });
   const editor = container.querySelector(".tiptap-surface").editor;
@@ -37,7 +37,7 @@ async function mount(t, html) {
     assert.ok(range, `text selection must exist: ${text}`);
     current.commands.setTextSelection(range);
   });
-  return { editor, run, click, select, changes, container };
+  return { editor, run, click, select };
 }
 
 function boldText(editor) {

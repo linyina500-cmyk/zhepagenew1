@@ -18,6 +18,7 @@ type DraftSyncDialogProps = {
   title: string;
   sourceFormat: string;
   canCollect: boolean;
+  previewError?: string;
   collectAssets: (options?: { editableRisk?: boolean }) => Promise<DraftImage[]>;
   riskNote?: RiskNote;
   onClose: () => void;
@@ -46,7 +47,7 @@ function DraftThumbnail({ image, index }: { image: DraftImage; index: number }) 
   return <img ref={imageRef} alt={`草稿图片 ${index + 1}：${image.name}`} width={image.width} height={image.height} />;
 }
 
-export default function DraftSyncDialog({ open, openerRef, title, sourceFormat, canCollect, collectAssets, riskNote, onClose, onReturnToEditor }: DraftSyncDialogProps) {
+export default function DraftSyncDialog({ open, openerRef, title, sourceFormat, canCollect, previewError, collectAssets, riskNote, onClose, onReturnToEditor }: DraftSyncDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replacementIdRef = useRef<string | null>(null);
@@ -78,6 +79,7 @@ export default function DraftSyncDialog({ open, openerRef, title, sourceFormat, 
   const [connectionError, setConnectionError] = useState("");
 
   const feedback = feedbackByPlatform[platform];
+  const blockedPreview = !sourceReady && !canCollect && previewError;
   const busy = operations.local || operations[platform] || "";
   const anyBusy = Object.values(operations).some(Boolean);
   const xhsImages = usePlatformImages(draft?.images, "xiaohongshu", draft?.risk?.notes.xiaohongshu, confirmedRisk.xiaohongshu === draft?.risk?.notes.xiaohongshu);
@@ -341,9 +343,15 @@ export default function DraftSyncDialog({ open, openerRef, title, sourceFormat, 
       </header>
       <div className="draft-sync-platform-bar">{platformTabs}</div>
       <div className="draft-sync-scroll">
-        <div className="draft-sync-content-toolbar"><p>{sourceReady ? "图片已按所选平台适配，确认下方预览即可同步。" : "正在准备当前内容；同步将在图片更新后可用。"}</p><button type="button" disabled={anyBusy || !canCollect || storageState !== "ready"} onClick={createDraft}>更新当前图片</button></div>
+        <div className="draft-sync-content-toolbar">
+          {blockedPreview
+            ? <div className="draft-sync-message error" role="alert">{blockedPreview}</div>
+            : <p>{sourceReady ? "图片已按所选平台适配，确认下方预览即可同步。" : "正在准备当前内容；同步将在图片更新后可用。"}</p>}
+          <button type="button" disabled={anyBusy || !canCollect || storageState !== "ready"} onClick={createDraft}>更新当前图片</button>
+        </div>
         {storageError && <div className="draft-sync-message error" role="alert">{storageError}<button type="button" disabled={Boolean(busy)} onClick={() => void readStoredDraft()}>重新读取</button></div>}
-        {!draft ? <div className="draft-sync-empty"><h3>{busy || storageState === "loading" ? "正在准备当前图片…" : "图片尚未准备好"}</h3><p>{!canCollect ? "海报排版完成后会自动准备。" : "准备完成后，图片和配文会显示在这里。"}</p></div> : <div className="draft-sync-columns">
+        {!draft && !blockedPreview && <div className="draft-sync-empty"><h3>{busy || storageState === "loading" ? "正在准备当前图片…" : "图片尚未准备好"}</h3><p>{!canCollect ? "海报排版完成后会自动准备。" : "准备完成后，图片和配文会显示在这里。"}</p></div>}
+        {draft && <div className="draft-sync-columns">
           <section className="draft-sync-assets" aria-labelledby="draft-sync-assets-title">
             <div className="draft-sync-section-title"><div><h3 id="draft-sync-assets-title">图片预览 <span>{images.length} 张</span></h3></div><button type="button" aria-expanded={editingImages} onClick={() => setEditingImages(!editingImages)}>{editingImages ? "收起调整" : "调整图片"}</button></div>
             <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" hidden onChange={onFilesSelected} aria-label="草稿图片文件" />
@@ -394,7 +402,7 @@ export default function DraftSyncDialog({ open, openerRef, title, sourceFormat, 
                 runOperation: (label: string, operation: (signal: AbortSignal) => Promise<void>) => runOperation(label, operation, target, target),
                 persistReceipt: persistWechatReceipt, onSubmitted: () => { setContentChanged((current) => ({ ...current, [target]: false })); } };
               return <div key={`${target}:${binding.deviceId}`} hidden={platform !== target || !connectionReady}>
-                {target === "wechat" ? <WechatDraftPanel {...props} view="browser" accounts={accounts} onAccountsChange={changeConnection} /> : <XiaohongshuDraftPanel {...props} />}
+                {target === "wechat" ? <WechatDraftPanel {...props} accounts={accounts} onAccountsChange={changeConnection} /> : <XiaohongshuDraftPanel {...props} />}
               </div>;
             })}
           </>}

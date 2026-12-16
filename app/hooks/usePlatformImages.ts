@@ -15,16 +15,15 @@ export function usePlatformImages(source: DraftImage[] | undefined, platform: Dr
   useEffect(() => {
     if (!source) return;
     const controller = new AbortController();
-    let active = true;
     void Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
       return adaptDraftImages(source, platform, controller.signal);
     }).then((images) => {
-      if (active && !controller.signal.aborted) setBase({ source, platform, images, error: "" });
+      if (!controller.signal.aborted) setBase({ source, platform, images, error: "" });
     }, (error) => {
-      if (active && !controller.signal.aborted) setBase({ source, platform, images: null, error: message(error) });
+      if (!controller.signal.aborted) setBase({ source, platform, images: null, error: message(error) });
     });
-    return () => { active = false; controller.abort(); };
+    return () => controller.abort();
   }, [source, platform]);
 
   const currentBase = base && base.source === source && base.platform === platform ? base : null;
@@ -32,7 +31,6 @@ export function usePlatformImages(source: DraftImage[] | undefined, platform: Dr
   useEffect(() => {
     if (!baseImages || !source || !note || !confirmed) return;
     const controller = new AbortController();
-    let active = true;
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
       const last = source.at(-1);
@@ -43,11 +41,11 @@ export function usePlatformImages(source: DraftImage[] | undefined, platform: Dr
       controller.signal.throwIfAborted();
       return [...baseImages.slice(0, -1), adapted];
     }).then((images) => {
-      if (active && !controller.signal.aborted) setPrepared({ base: baseImages, note, images, error: "" });
+      if (!controller.signal.aborted) setPrepared({ base: baseImages, note, images, error: "" });
     }, (error) => {
-      if (active && !controller.signal.aborted) setPrepared({ base: baseImages, note, images: null, error: message(error) });
+      if (!controller.signal.aborted) setPrepared({ base: baseImages, note, images: null, error: message(error) });
     });
-    return () => { active = false; controller.abort(); };
+    return () => controller.abort();
   }, [baseImages, source, platform, note, confirmed]);
 
   // Before confirmation show original pages. Rendering the selected platform's

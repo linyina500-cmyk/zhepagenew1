@@ -1,4 +1,4 @@
-import { INLINE_RUN_CLASS, RICH_LAYOUT_CLASS, normalizeRichHtmlDocument, richTextHtmlLimitMessage, richTextLimitMessage } from "./normalizeRichHtml";
+import { INLINE_RUN_CLASS, RICH_LAYOUT_CLASS, normalizeRichHtmlDocument, parseRichHtmlWithLimits, richTextLimitMessage } from "./normalizeRichHtml";
 import { meaningfulContentNode, normalizeContentSpacing, VISUAL_CONTENT_SELECTOR } from "./contentNodes";
 
 const MAX_ARTICLE_DOCUMENT_BYTES = 6 * 1024 * 1024;
@@ -47,11 +47,7 @@ function scaleInlineTypography(style: string) {
 }
 
 function sanitizeHtml(rawHtml: string, preserveStyles: boolean, baseUrl = window.location.href) {
-  const sourceLimit = richTextHtmlLimitMessage(rawHtml);
-  if (sourceLimit) throw new Error(sourceLimit);
-  const documentNode = new DOMParser().parseFromString(rawHtml, "text/html");
-  const inputLimit = richTextLimitMessage(rawHtml, documentNode.body);
-  if (inputLimit) throw new Error(inputLimit);
+  const documentNode = parseRichHtmlWithLimits(rawHtml);
   normalizeContentSpacing(documentNode.body);
   documentNode.querySelectorAll(SAFE_ELEMENTS).forEach((element) => element.remove());
   documentNode.querySelectorAll("*").forEach((element) => {

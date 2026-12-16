@@ -1,19 +1,31 @@
 // Native smoke test for the exact downloadable ZIP, not the developer checkout.
 // Uses a clean extraction path containing spaces/Chinese and no existing config.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, chmod, rm } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, writeFile, chmod, rm } from "node:fs/promises";
 import { join, resolve, dirname, relative, isAbsolute } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { randomBytes, createHash } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { setTimeout as pause } from "node:timers/promises";
 import JSZip from "jszip";
 import { NODE_VERSION, PACKAGES, PUBLIC_FILES } from "./pack-local-sync.mjs";
+import { localPaths } from "../server/wechat/local-paths.mjs";
 
 const platform = process.platform === "win32" ? "windows-x64" : process.platform === "darwin" ? "macos" : "";
 assert.ok(platform, "Native package smoke tests require Windows or macOS");
 const archivePath = resolve(process.argv[2] || `dist-wechat/${PACKAGES[platform].filename}`);
 const structureOnly = process.argv.includes("--structure-only");
+// A stopped Mac installation can still own credentials and a login item.
+// The installed-mode smoke test writes both and uninstalls its login item.
+if (process.platform === "darwin" && !structureOnly) {
+  const { privateDir, label } = localPaths({ installed: true });
+  for (const path of [privateDir, join(homedir(), "Library/LaunchAgents", `${label}.plist`)]) {
+    const existing = await lstat(path).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    assert.ok(!existing, "Existing Mac helper installation detected. Use a clean test account or --structure-only.");
+  }
+}
 const scratch = await mkdtemp(join(tmpdir(), "折页 new computer "));
 const directory = join(scratch, "ZhepageSync");
 const env = { ...process.env };

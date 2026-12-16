@@ -20,7 +20,7 @@ async function fixture(context, { empty = false, initialConnection } = {}) {
   if (initialConnection) connection = initialConnection;
   let currentBinding = { deviceId: "old-device", connectionToken: "old-token" }, currentAccounts = ["a", "b"].map((value) => ({ id: value.repeat(20), appId: `wx-${value}`, name: `公众号${value}` }));
   if (empty) { currentBinding = null; currentAccounts = []; }
-  const client = { connectAccount: async (input) => { calls.push("connect-account"); return { id: "c".repeat(20), appId: input.appId, name: input.name }; }, getConnection: async () => { calls.push("connection"); return connection(); }, disconnectAccount: async (id) => { calls.push(`disconnect:${id}`); await disconnect(id); } };
+  const client = { getConnection: async () => { calls.push("connection"); return connection(); }, disconnectAccount: async (id) => { calls.push(`disconnect:${id}`); await disconnect(id); } };
   const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } });
   const loaded = { exports: {} };
   new Function("require", "module", "exports", outputText)((specifier) => {

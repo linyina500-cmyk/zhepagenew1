@@ -115,14 +115,15 @@ test("a resolving job rejects publication before any reservation or external cal
 test("a fresh official draft readback must pass after reservation and before publication", async (t) => {
   for (const changed of [{ status: "needs_confirmation" }, { draftId: "changed-draft" }, new Error("private-token")]) {
     const f = await fixture(t);
-    let verifies = 0;
+    let verifies = 0, statusAtVerification;
     f.options.jobs.verify = async () => {
       verifies++;
-      assert.equal(JSON.parse(await readFile(f.path, "utf8")).status, "submitting");
+      statusAtVerification = JSON.parse(await readFile(f.path, "utf8")).status;
       if (changed instanceof Error) throw changed;
       return { ...f.job, ...changed };
     };
     await f.service.submit(f.jobId); await f.service.idle();
+    assert.equal(statusAtVerification, "submitting");
     const result = await f.service.get(f.jobId);
     assert.equal(result.status, "failed"); assert.match(result.message, /尚未提交发表/u);
     assert.doesNotMatch(JSON.stringify(result), /private-token/);

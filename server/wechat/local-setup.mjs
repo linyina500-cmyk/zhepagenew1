@@ -53,7 +53,7 @@ export async function ensureLocalConfig({ paths = localPaths(), protect = protec
     return { created: false };
   }
   await privateDirectory(jobsDir, protect);
-  const fields = { WECHAT_SYNC_TOKEN: randomBytes(32).toString("hex"), WECHAT_DATA_DIR: jobsDir, WECHAT_HOST: "127.0.0.1", WECHAT_PORT: "8788" };
+  const fields = { WECHAT_SYNC_TOKEN: randomBytes(32).toString("hex"), WECHAT_DATA_DIR: jobsDir, WECHAT_PORT: "8788" };
   const data = ["# 私密配置：请勿上传、分享或粘贴到聊天。", ...Object.entries(fields).map(([name, value]) => envLine(name, value)), ""].join("\n");
   const temporaryPath = resolve(privateDir, `.config-${randomUUID()}.tmp`);
   try {

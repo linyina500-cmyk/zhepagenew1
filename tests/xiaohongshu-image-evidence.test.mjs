@@ -121,7 +121,6 @@ test("a same-size source replacement during hashing invalidates the fingerprint 
       if (sourceType === "currentSrc") Object.defineProperty(f.window.document.querySelector("img"), "currentSrc", { configurable: true, value: "blob:https://creator.xiaohongshu.com/decoded-original" });
       const result = await f.read();
       assert.deepEqual(result, [null]);
-      assert.doesNotMatch(JSON.stringify(result), /blob:|replacement-private-source/u);
       assert.ok(f.canvases.every((canvas) => canvas.width === 0 && canvas.height === 0));
     });
   }

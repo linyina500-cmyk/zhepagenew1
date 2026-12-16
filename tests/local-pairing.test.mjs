@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
 import test from "node:test";
-import { createPairingServer, listenLocalServers, closeLocalServers, PAIRING_APP_ORIGIN } from "../server/wechat/pairing.mjs";
+import { createPairingServer, listenLocalServers, closeLocalServers } from "../server/wechat/pairing.mjs";
 import { createWechatServer } from "../server/wechat/http.mjs";
+const PAIRING_APP_ORIGIN = "https://feature-local-draft-sync.zhepagenew.pages.dev";
 const connectionToken = "fixture-only-connection-token-".repeat(2);
 const deviceId = "a".repeat(32), nonce = "b".repeat(64);
 async function listen(server) { await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); return server.address().port; }
@@ -84,6 +85,7 @@ test("both loopback listeners become available together and close cleanly", asyn
   t.after(() => closeLocalServers(server, pairingServer));
   await listenLocalServers({ server, pairingServer, port: 0, pairingPort: 0 });
   assert.equal(server.listening, true); assert.equal(pairingServer.listening, true);
+  assert.equal(server.address().address, "127.0.0.1");
   assert.equal(pairingServer.address().address, "127.0.0.1");
   await closeLocalServers(server, pairingServer);
   assert.equal(server.listening, false); assert.equal(pairingServer.listening, false);

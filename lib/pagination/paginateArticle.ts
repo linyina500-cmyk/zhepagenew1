@@ -54,7 +54,6 @@ export function paginateArticle(html: string, measure: HTMLDivElement, maxHeight
     }
 
     if (current.length) {
-      const availableHeight = Math.max(1, maxHeight - heightOf(current));
       // Measure the first fragment together with the content already on the
       // page. Measuring it alone loses collapsed margins and can incorrectly
       // move a splittable paragraph to the next page, leaving a large hole.
@@ -62,7 +61,7 @@ export function paginateArticle(html: string, measure: HTMLDivElement, maxHeight
         block,
         measure,
         maxHeight,
-        availableHeight,
+        maxHeight,
         (piece) => fits([...current, piece]),
       );
       // Exposing child paragraphs is not a page break. Keep packing them in

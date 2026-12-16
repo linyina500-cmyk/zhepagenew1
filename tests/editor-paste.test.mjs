@@ -10,6 +10,7 @@ const { Plugin } = require("@tiptap/pm/state");
 const { default: StarterKit } = require("@tiptap/starter-kit");
 const { default: Image } = require("@tiptap/extension-image");
 const { createPasteHandlers, createContentLimitExtension, preparePastedHtml } = loadDomModule("lib/richText/editorPaste.ts");
+const { extractRichTextFragment } = loadDomModule("lib/richText/importArticle.ts");
 const { RICH_TEXT_LIMITS, IMAGE_LIMITS } = loadDomModule("lib/richText/normalizeRichHtml.ts");
 const { insertImageFiles } = loadDomModule("lib/richText/editorImages.ts");
 
@@ -96,6 +97,12 @@ test("deep wrappers are rejected before ProseMirror transforms the clipboard", (
   assert.match(notices[0], /嵌套/);
 });
 
+test("paste and import recheck depth after normalization wraps inline text in a paragraph", () => {
+  const html = "<section>".repeat(RICH_TEXT_LIMITS.depth) + "正文" + "</section>".repeat(RICH_TEXT_LIMITS.depth);
+  assert.throws(() => preparePastedHtml(html), /嵌套/);
+  assert.throws(() => extractRichTextFragment(html, true, true), /嵌套/);
+});
+
 test("repeated valid pastes cannot exceed the total document limit", async (t) => {
   const { editor, notices } = setup(t, "<p></p>");
   const html = `<p>${"文".repeat(16_000)}</p>`;
@@ -136,12 +143,24 @@ test("a restored oversized draft can be reduced gradually but cannot grow", asyn
   assert.match(notices.at(-1), /正文总量/);
 });
 
-test("validated external content stays synchronized even when schema marks expand it", (t) => {
-  const { editor } = setup(t);
-  const html = '<p><strong>甲<em>乙</em>丙</strong></p>'.repeat(501);
-  const normalized = preparePastedHtml(html);
-  editor.chain().setMeta("richTextExternalContent", true).setContent(normalized, { emitUpdate: false }).run();
-  assert.equal(editor.state.doc.textContent, "甲乙丙".repeat(501));
+test("only validated external updates can exceed the node limit when list items gain paragraphs", async (t) => {
+  const { editor, notices } = setup(t);
+  const original = editor.state.doc;
+  // Each plain <li> becomes a listItem containing a paragraph in the editor.
+  const count = Math.ceil(RICH_TEXT_LIMITS.elementCount / 2);
+  const source = `<ul>${"<li>甲</li>".repeat(count)}</ul><p>末尾</p>`;
+  const { html } = extractRichTextFragment(source, true, true);
+
+  editor.chain().setContent(html, { emitUpdate: false }).run();
+  await Promise.resolve();
+  assert.equal(editor.state.doc, original);
+  assert.match(notices[0], /富文本节点总量/);
+
+  editor.chain().setMeta("richTextExternalContent", true).setContent(html, { emitUpdate: false }).run();
+  await Promise.resolve();
+  assert.equal(editor.state.doc.textContent, "甲".repeat(count) + "末尾");
+  assert.equal(editor.view.dom.querySelectorAll("li > p").length, count);
+  assert.equal(notices.length, 1);
 });
 
 test("programmatic invalid pasteHTML does not erase selected content", (t) => {
@@ -246,7 +265,9 @@ test("image payload exemptions do not weaken text markup or non-image attribute 
   paste(editor, `<img src="${src}" data-note="${"x".repeat(RICH_TEXT_LIMITS.htmlLength)}">`);
   assert.equal(editor.state.doc, original);
   assert.match(notices.at(-1), /100 万字符/);
-  paste(editor, `<div data-test="${src}">这不是图片</div>`);
+  const fakeImage = `<div data-test="${src}">这不是图片</div>`;
+  assert.throws(() => extractRichTextFragment(fakeImage, true, true), /100 万字符/);
+  paste(editor, fakeImage);
   assert.equal(editor.state.doc, original);
   assert.match(notices.at(-1), /100 万字符/);
   paste(editor, `<p>${src}</p>`);
@@ -411,7 +432,6 @@ test("invalid signatures and oversized file batches leave the selected content u
 
 test("a blob HTML image is restored from its PNG clipboard file and survives article import", async (t) => {
   const { editor, noticeEvents } = setup(t);
-  const { extractRichTextFragment } = loadDomModule("lib/richText/importArticle.ts");
   const file = pngFile(PNG_HEADER.length, "clipboard.png");
   const expectedSource = await readImage(file);
   editor.commands.selectAll();

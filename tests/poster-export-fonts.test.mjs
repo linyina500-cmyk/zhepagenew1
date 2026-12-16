@@ -22,7 +22,7 @@ test("font discovery includes computed and inline families, deduplicated indepen
   assert.deepEqual(usedFontFamilies(node), ["New Font", "Zhepage Source Han Sans", "sans-serif", "serif"]);
 });
 
-test("a sans-only export cannot supply cached font CSS to a later page that also uses serif", async (t) => {
+test("each exported page embeds its own fonts, including serif first used on a later page", async (t) => {
   const dom = installDom();
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const sans = '"Zhepage Source Han Sans"';
@@ -44,12 +44,15 @@ test("a sans-only export cannot supply cached font CSS to a later page that also
     return node;
   }) };
   const embeddedFor = [], captured = [];
+  const sansCSS = '@font-face{font-family:"Zhepage Source Han Sans";src:url(data:font/woff2;base64,d09GMg==)}';
+  const serifCSS = '@font-face{font-family:"Zhepage Source Han Serif";src:url(data:font/woff2;base64,d09GMgE=)}';
+  async function embedPosterFonts(families) {
+    embeddedFor.push(families);
+    return families.includes("Zhepage Source Han Serif") ? sansCSS + serifCSS : sansCSS;
+  }
   const imageModule = {
-    async getFontEmbedCSS(node) {
-      embeddedFor.push(node);
-      return node.querySelector("h2") ? "embedded-sans-and-serif" : "embedded-sans";
-    },
     async toBlob(node, options) {
+      assert.equal(options.preferredFontFormat, undefined);
       captured.push({ text: node.textContent, css: options.fontEmbedCSS });
       return new Blob(["image"], { type: "image/png" });
     },
@@ -63,6 +66,7 @@ test("a sans-only export cannot supply cached font CSS to a later page that also
   const loaded = { exports: {} };
   new Function("require", "module", "exports", outputText)((specifier) => {
     if (specifier === "html-to-image") return imageModule;
+    if (specifier === "../../lib/export/posterFonts") return { embedPosterFonts };
     return specifier.startsWith(".") ? loadDomModule(`${resolve(dirname(filename), specifier)}.ts`) : nativeRequire(specifier);
   }, loaded, loaded.exports);
   const container = document.createElement("div");
@@ -74,7 +78,6 @@ test("a sans-only export cannot supply cached font CSS to a later page that also
     latest = loaded.exports.usePosterExport({
       exportVersionRef, pageRefs, contentPages, pageOffset: 0, totalPages: contentPages.length,
       format: { width: 1080, height: 1440 }, formatKey: "xiaohongshu", title: "字体验证", paperColor: "#fff",
-      fontKey: "sans:sans", waitForFonts: async () => {},
       setShowAllPreviewPages() { assert.fail("The fixture mounts all pages"); }, onNotice() {},
     });
     return null;
@@ -86,6 +89,10 @@ test("a sans-only export cannot supply cached font CSS to a later page that also
   });
   await act(async () => root.render(React.createElement(Host)));
   await act(async () => { await latest.collectAssets(); });
-  assert.deepEqual(captured.map(({ css }) => css), ["embedded-sans", "embedded-sans-and-serif", "embedded-sans-and-serif"]);
-  assert.deepEqual(embeddedFor, pageRefs.current.slice(0, 2), "Pages with the same font set should reuse their embedded CSS");
+  assert.deepEqual(captured.map(({ css }) => css), [sansCSS, sansCSS + serifCSS, sansCSS + serifCSS]);
+  assert.deepEqual(embeddedFor, [
+    ["Zhepage Source Han Sans"],
+    ["Zhepage Source Han Sans", "Zhepage Source Han Serif"],
+    ["Zhepage Source Han Sans", "Zhepage Source Han Serif"],
+  ]);
 });

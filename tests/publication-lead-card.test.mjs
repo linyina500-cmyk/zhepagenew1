@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { loadDomModule } from "./helpers/load-dom-module.mjs";
 
 const { createLeadCardHtml, DEFAULT_PUBLICATION_NAME, DEFAULT_LEAD_GUIDE, DEFAULT_PUBLICATION_COPY } = loadDomModule("lib/publication/leadCard.ts");
+const { coveredByPosterCore } = loadDomModule("lib/export/posterFontCoverage.ts");
 const copySelectors = {
   intro: ".lead-card-intro",
   summary: ".lead-card-summary",
@@ -42,6 +43,7 @@ test("publication card includes complete default copy and an upload placeholder"
   assert.equal(card.querySelectorAll(".lead-magnet-card").length, 1);
   assert.equal(card.querySelectorAll(".lead-card-qr").length, 0);
   assert.match(textAt(card, ".lead-card-qr-placeholder"), /上传你的二维码/);
+  assert.ok(coveredByPosterCore(card.textContent.replace(/\s/g, "")), "The default placeholder must not request the complete fonts");
 });
 
 test("publication name updates heading, filename, and cover together", () => {

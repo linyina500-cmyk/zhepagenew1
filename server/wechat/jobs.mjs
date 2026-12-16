@@ -204,7 +204,6 @@ export function createJobService({ dataDir, appId, accountName, api }) {
         else publicationAttempts.delete(id);
       };
     },
-    async checkConnection() { await api.checkConnection(); return account; },
     submit(input) {
       return reserve(async () => {
         if (input.expectedAccountId !== account.id) throw new RequestError("公众号配置已变化，请重新连接并核对目标账号后再同步", 409);

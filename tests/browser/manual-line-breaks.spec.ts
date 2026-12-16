@@ -62,6 +62,26 @@ async function expectVisibleBreaks(surface: Locator) {
   expect(geometry.hardBreakLineDistance, "Shift+Enter must move the following text onto another painted line").toBeGreaterThan(geometry.textHeight * 0.8);
 }
 
+test("the toolbar inserts blank lines before and after the current text paragraph", async ({ page }) => {
+  await openWorkbench(page);
+  const target = "当前段落。";
+  await importRichArticle(page, `<h1>工具栏空行</h1><p>${beforeBlank}</p><p>${target}</p><p>${afterBlank}</p>`, "工具栏空行" + beforeBlank + target + afterBlank);
+  const editor = mainEditor(page), panel = mainEditorPanel(page);
+  const insert = panel.locator('button[data-tooltip^="空行"]');
+  await editor.getByText(target, { exact: true }).click();
+  await expect.poll(() => editor.evaluate((element) =>
+    (element as HTMLElement & { editor: Editor }).editor.state.selection.$from.parent.textContent
+  )).toBe(target);
+
+  await insert.click();
+  await panel.getByRole("menuitem", { name: "段前空行" }).click();
+  await expect(editor.locator("p")).toHaveText([beforeBlank, "", target, afterBlank]);
+  await insert.click();
+  await panel.getByRole("menuitem", { name: "段后空行" }).click();
+  await expect(editor.locator("p")).toHaveText([beforeBlank, "", target, "", afterBlank]);
+  await expect(editor.locator("p.manual-empty-line")).toHaveCount(2);
+});
+
 test("keyboard Enter spacing and Shift+Enter line breaks survive the editor and both previews", async ({ page }) => {
   await openWorkbench(page);
   const title = "手动换行回归";

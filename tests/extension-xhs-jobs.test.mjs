@@ -40,6 +40,7 @@ test("extension validates images and text before platform work", async () => {
   assert.equal(input.images[0].blob.size, png.length);
   assert.match(input.images[0].hash, /^[a-f0-9]{64}$/u);
   assert.equal(input.body, "第一行\n第二行");
+  await assert.rejects(readXhsSubmission(form({ title: "" })), /1–20/u);
   await assert.rejects(readXhsSubmission(form({ title: "字".repeat(21) })), /1–20/u);
   await assert.rejects(readXhsSubmission(form({ expectedAccountId: "wrong" })), /核对/u);
   const broken = form(); broken.set("images", new Blob(["broken"], { type: "image/png" }), "bad.png");
@@ -65,6 +66,7 @@ test("same identifier never reuploads; changed content or account cannot reuse i
   await handle({ path: "/api/xiaohongshu/jobs", method: "POST", body: form() }); await finalJob(handle);
   assert.equal((await handle({ path: "/api/xiaohongshu/jobs", method: "POST", body: form() })).body.job.status, "saved");
   assert.equal((await handle({ path: "/api/xiaohongshu/jobs", method: "POST", body: form({ title: "不同内容" }) })).status, 409);
+  assert.equal((await handle({ path: "/api/xiaohongshu/jobs", method: "POST", body: form({ expectedAccountId: "b".repeat(20) }) })).status, 409);
   assert.deepEqual(driver.calls, ["prepare", "save", "verify"]);
 });
 

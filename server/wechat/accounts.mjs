@@ -11,7 +11,7 @@ export const ACCOUNT_ID = /^[a-f0-9]{20}$/;
 export function createAccountRegistry({ dataDir, syncToken, apiFactory = createWechatApi }) {
   const deviceId = digest(`zhepage-device:${syncToken}`).slice(0, 32);
   const sessions = new Map();
-  const connecting = new Map();
+  const connecting = new Set();
 
   function get(id) {
     if (!ACCOUNT_ID.test(id || "")) throw new RequestError("公众号标识无效");
@@ -35,8 +35,8 @@ export function createAccountRegistry({ dataDir, syncToken, apiFactory = createW
         || typeof name !== "string" || !name.trim() || [...name].length > 40 || /[\r\n\0]/u.test(name)) throw new RequestError("请填写有效的 AppID、AppSecret 和公众号名称");
       const id = digest(appId).slice(0, 20);
       if (connecting.has(id)) throw new RequestError("正在检查这个公众号的连接，请稍候", 409);
-      if (!sessions.has(id) && sessions.size + connecting.size >= 30) throw new RequestError("这台电脑同时连接的公众号已达 30 个，请先断开不使用的账号", 409);
-      connecting.set(id, true);
+      if (!sessions.has(id) && connecting.union(sessions).size >= 30) throw new RequestError("这台电脑同时连接的公众号已达 30 个，请先断开不使用的账号", 409);
+      connecting.add(id);
       try {
         const fingerprint = digest(`${appId}\0${appSecret}`);
         const previous = sessions.get(id);

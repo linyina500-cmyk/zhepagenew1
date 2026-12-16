@@ -5,7 +5,15 @@ export default defineConfig({
   root: ".",
   publicDir: "public",
   base: "/",
-  plugins: [react()],
+  plugins: [react(), {
+    name: "preload-editor",
+    transformIndexHtml(_, { bundle }) {
+      const editor = Object.values(bundle ?? {}).find(
+        chunk => chunk.type === "chunk" && chunk.facadeModuleId?.endsWith("/app/components/ZhepageEditor.tsx"),
+      );
+      if (editor) return [{ tag: "link", attrs: { rel: "modulepreload", href: `/${editor.fileName}` } }];
+    },
+  }],
   build: {
     outDir: "dist-pages",
     emptyOutDir: true,

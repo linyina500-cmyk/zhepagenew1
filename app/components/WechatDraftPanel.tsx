@@ -9,16 +9,16 @@ import { WECHAT_PUBLICATION_ENABLED } from "../../lib/wechat/features";
 import WechatAccountManager from "./WechatAccountManager";
 
 type Props = {
-  draft: LocalDraft; view: "browser" | "results"; contentReady: boolean; contentChanged: boolean; busy: boolean;
+  draft: LocalDraft; contentReady: boolean; contentChanged: boolean; busy: boolean;
   runOperation: (label: string, operation: (signal: AbortSignal) => Promise<void>) => Promise<void>;
   persistReceipt: (snapshot: LocalDraft, receipt: SyncReceipt, signal: AbortSignal) => Promise<LocalDraft>;
   onSubmitted: () => void;
   contentCheck?: ReactNode;
   binding: Binding;
   accounts: LocalWechatAccount[];
-  onAccountsChange: (binding: Binding | null, accounts: LocalWechatAccount[], addedId?: string) => void;
+  onAccountsChange: (binding: Binding | null, accounts: LocalWechatAccount[]) => void;
 };
-type Result = { job?: WechatJob; publication?: WechatPublication | null; text: string; error?: boolean };
+type Result = { publication?: WechatPublication | null; text: string; error?: boolean };
 type PublicationApproval = { draft: LocalDraft; accounts: LocalWechatAccount[]; binding: Binding };
 const publicationLabels: Record<WechatPublication["status"], string> = { submitting: "正在提交发表", publishing: "微信正在处理发表", published: "已发表", failed: "发表未成功", needs_confirmation: "发表结果待确认", removed: "内容已被移除", blocked: "暂时不能发表" };
 const message = (error: unknown) => error instanceof Error ? error.message : "结果暂未确认，请读取状态并核对公众号后台。";
@@ -86,9 +86,9 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
   const actionHint = busy ? "正在处理，请稍候。" : !targets.length ? "请先勾选至少一个公众号。" : !contentReady && !contentCheck ? "请先完成图片和文案检查，再继续。" : "";
   const actionDescription = actionHint ? actionHintId : !contentReady ? contentCheckId : undefined;
   const receiptForAccount = (accountId: string, snapshot = draft) => snapshot.receipts.find((receipt) => receipt.platform === "wechat" && receipt.accountId === accountId);
-  function result(accountId: string, next: Partial<Result>) { setResults((current) => ({ ...current, [accountId]: { ...current[accountId], text: "", ...next } })); }
+  function result(accountId: string, next: Result) { setResults((current) => ({ ...current, [accountId]: { ...current[accountId], ...next } })); }
   function changedAccounts(nextBinding: Binding | null, nextAccounts: LocalWechatAccount[], addedId?: string) {
-    onAccountsChange(nextBinding, nextAccounts, addedId);
+    onAccountsChange(nextBinding, nextAccounts);
     setSelected((current) => [...new Set([...current.filter((id) => nextAccounts.some((account) => account.id === id)), ...(addedId ? [addedId] : [])])]);
     setConfirmation(null);
   }
@@ -121,7 +121,7 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
         let previous = receiptForAccount(account.id, staged);
         let activeJob: WechatJob | undefined;
         let submittedReceipt: SyncReceipt | undefined;
-        result(account.id, { job: undefined, text: "正在连接…", error: false, publication: undefined });
+        result(account.id, { text: "正在连接…", error: false, publication: undefined });
         try {
           if (!WECHAT_PUBLICATION_ENABLED && previous?.publicationAttempted) throw new Error(historicPublicationText);
           await connectAccount(client, targetBinding, account, signal);
@@ -156,11 +156,11 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
             submittedReceipt = previous;
             activeJob = await client.createJob({ id: previous.jobId!, accountId: account.id, content: staged.content.wechat, images: staged.images }, signal);
             signal.throwIfAborted();
-            activeJob = await client.waitForJob(activeJob, signal, (job) => { result(account.id, { job, text: `图片 ${job.uploadedCount}/${job.imageCount} · ${job.message}` }); });
+            activeJob = await client.waitForJob(activeJob, signal, (job) => { result(account.id, { text: `图片 ${job.uploadedCount}/${job.imageCount} · ${job.message}` }); });
             signal.throwIfAborted();
             staged = await persistReceipt(staged, receiptFor(activeJob, previous), signal);
           }
-          signal.throwIfAborted(); result(account.id, { job: activeJob, text: activeJob.status === "saved" ? savedDraftText : activeJob.message, error: activeJob.status !== "saved" });
+          signal.throwIfAborted(); result(account.id, { text: activeJob.status === "saved" ? savedDraftText : activeJob.message, error: activeJob.status !== "saved" });
           if (!publish || activeJob.status !== "saved") continue;
           const existing = await client.getPublication(activeJob.id, account.id, signal);
           signal.throwIfAborted();
@@ -183,7 +183,7 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
           const failure = await recordSubmissionFailure(error, submittedReceipt, staged, persistReceipt, signal);
           signal.throwIfAborted();
           staged = failure.draft;
-          result(account.id, { ...(activeJob ? { job: activeJob } : {}), text: failure.text, error: true });
+          result(account.id, { text: failure.text, error: true });
         }
       }
     }).finally(() => { requestRef.current = false; });
@@ -210,7 +210,7 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
         const job = verify ? await client.verifyJob(previous.jobId!, account.id, signal) : await client.getJob(previous.jobId!, account.id, signal);
         signal.throwIfAborted();
         await persistReceipt(draft, receiptFor(job, previous), signal);
-        signal.throwIfAborted(); result(account.id, { job, publication: null, text: `${verify ? "已重新核对" : "已刷新状态"}：${job.message}`, error: job.status === "failed" || job.status === "needs_confirmation" });
+        signal.throwIfAborted(); result(account.id, { publication: null, text: `${verify ? "已重新核对" : "已刷新状态"}：${job.message}`, error: job.status === "failed" || job.status === "needs_confirmation" });
       } catch (error) {
         if (signal.aborted) return;
         result(account.id, { text: message(error), error: true });
@@ -240,7 +240,7 @@ export default function WechatDraftPanel({ draft, contentReady, contentChanged, 
         const text = "已记录你确认后台没有这份内容，可以再次同步到草稿箱。";
         await persistReceipt(draft, { ...previous, status: "failed", jobId: undefined, draftId: undefined, message: text }, signal);
         signal.throwIfAborted();
-        result(account.id, { job: undefined, publication: null, text, error: false });
+        result(account.id, { publication: null, text, error: false });
       } catch (error) {
         if (signal.aborted) return;
         result(account.id, { text: message(error), error: true });

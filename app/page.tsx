@@ -5,6 +5,7 @@ import UnifiedColorPopover from "./components/UnifiedColorPopover";
 import PosterCover from "./components/PosterCover";
 import { usePosterExport, type ExportVersion } from "./hooks/usePosterExport";
 import { withTimeout } from "../lib/async/withTimeout";
+import { interruptPosterDownloads, loadPosterFonts, POSTER_FAMILIES } from "../lib/export/posterFonts";
 import { coveredByPosterCore } from "../lib/export/posterFontCoverage";
 import { beautifyArticle } from "../lib/beautify/beautifyArticle";
 import { layoutClassName } from "../lib/layouts/layoutClasses";
@@ -15,8 +16,11 @@ import { paginateArticle } from "../lib/pagination/paginateArticle";
 import { createLeadCardHtml, DEFAULT_PUBLICATION_NAME, DEFAULT_LEAD_GUIDE, DEFAULT_PUBLICATION_COPY, type PublicationCopy } from "../lib/publication/leadCard";
 import { extractArticle, extractRichTextFragment } from "../lib/richText/importArticle";
 
-const ZhepageEditor = lazy(() => import("./components/ZhepageEditor"));
 const DraftSyncDialog = lazy(() => import("./components/DraftSyncDialog"));
+// Start fetching the editor alongside the initial render. A blocked chunk
+// must not prevent title editing, imports, preview or existing draft export.
+const editorModule = typeof window === "undefined" ? null : import("./components/ZhepageEditor")
+  .then(module => module.default, () => EditorLoadError);
 
 type InputMode = "url" | "html" | "editor" | "markdown";
 type FormatKey = "xiaohongshu" | "portrait" | "story";
@@ -137,15 +141,6 @@ const DEFAULT_RISK_TITLE = "【版权与免责声明】";
 const DEFAULT_RISK_TEXT = "以上观点仅供参考学习，所依据的指标和计算模型存在局限性，不构成投资建议，据此操作风险自担。您应自主作出投资决策，自行承担投资风险和损失，投资有风险，入市需谨慎！（汇正财经投顾团队编辑，何智辉：资质编号A0070622060009；曹宇峰：资质编号A0070617060002）";
 const WORKSPACE_STORAGE_KEY = "zhepage-workspace-v2";
 const LEGACY_WORKSPACE_STORAGE_KEY = "zhepage-workspace-v1";
-const POSTER_FONT_FAMILIES: Record<FontKey, string> = {
-  serif: '"Zhepage Source Han Serif"',
-  sans: '"Zhepage Source Han Sans"',
-};
-const POSTER_CORE_FAMILIES: Record<FontKey, string> = {
-  serif: '"Zhepage Han Serif Core"',
-  sans: '"Zhepage Han Sans Core"',
-};
-const POSTER_FONT_SAMPLE = "折页长鑫科技行情早知道ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const makePresetId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 const DEFAULT_HTML = `
   <p>长鑫科技即将登陆科创板，市场讨论迅速聚焦到发行规模、上市定价和中签收益。</p>
@@ -175,19 +170,16 @@ function escapeHtml(value: string) {
   })[character] || character);
 }
 
-async function waitForPosterFonts(families: readonly string[]) {
-  if (typeof document === "undefined" || !document.fonts) return;
-  const uniqueFonts = [...new Set(families)];
-  const declarations = uniqueFonts.flatMap((font) => [
-    `400 34px ${font}`,
-    `900 112px ${font}`,
-  ]);
-  const matches = await withTimeout(Promise.all(declarations.map((declaration) => document.fonts.load(declaration, POSTER_FONT_SAMPLE))), 45000, "思源字体加载超时");
-  if (matches.some((faces) => faces.length === 0) || !declarations.every((declaration) => document.fonts.check(declaration, POSTER_FONT_SAMPLE))) {
-    throw new Error("思源字体未能完整加载");
-  }
-}
+type FontKind = keyof typeof POSTER_FAMILIES;
 
+function posterFontStyle(kind: FontKind) {
+  const { sans, serif } = POSTER_FAMILIES[kind];
+  return {
+    "--font-source-han-sans": `"${sans}", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif`,
+    "--font-source-han-serif": `"${serif}", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif`,
+    fontFamily: "var(--font-source-han-sans)",
+  } as React.CSSProperties;
+}
 
 function replaceLeadCardPlaceholders(html: string, cardHtml: string) {
   return html.replace(/<div[^>]*class=["'][^"']*lead-card-placeholder[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, cardHtml);
@@ -205,7 +197,22 @@ function EditorFallback() {
   return <div className="layout-editor editor-loading">正在加载专业编辑器…</div>;
 }
 
-export default function Home() {
+function EditorLoadError() {
+  return <div className="layout-editor editor-loading" role="alert">编辑器加载失败，请检查网络后刷新。仍可使用 HTML 或 Markdown 导入正文。</div>;
+}
+
+export default function Home({ staticShell = true }: { staticShell?: boolean }) {
+  const [ZhepageEditor, setEditor] = useState<typeof import("./components/ZhepageEditor").default | null>(
+    () => staticShell ? EditorFallback : null,
+  );
+  useEffect(() => {
+    void editorModule?.then(Editor => setEditor(() => Editor));
+    if (staticShell) return;
+    // Give the preloaded editor one frame to mount with the restored controls.
+    // A slow chunk must never block the rest of the workspace.
+    const frame = requestAnimationFrame(() => setEditor((current: typeof ZhepageEditor) => current ?? EditorFallback));
+    return () => cancelAnimationFrame(frame);
+  }, [staticShell]);
   const [mode, setMode] = useState<InputMode>("url");
   const [formatKey, setFormatKey] = useState<FormatKey>("xiaohongshu");
   const [url, setUrl] = useState(DEFAULT_ARTICLE_URL);
@@ -285,13 +292,15 @@ export default function Home() {
   const paginationOptimizationRef = useRef<{ pageCount: number; usage: number[]; noticeVersion: number } | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
   const [showAllPreviewPages, setShowAllPreviewPages] = useState(false);
-  const [editorModuleReady, setEditorModuleReady] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [draftSyncMounted, setDraftSyncMounted] = useState(false);
   const [draftSyncOpen, setDraftSyncOpen] = useState(false);
   const draftSyncTriggerRef = useRef<HTMLButtonElement>(null);
-  const [posterFontStatus, setPosterFontStatus] = useState<{ key: string; status: "ready" | "failed" } | null>(null);
+  const [posterFontStatus, setPosterFontStatus] = useState<{ key: FontKind; status: "ready" | "failed" | "slow" } | null>(null);
+  const [fontAttempt, setFontAttempt] = useState(0);
+  const restartFontRef = useRef<FontKind | null>(null);
+  const [previewFont, setPreviewFont] = useState<FontKind>("core");
   const measureRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Array<HTMLElement | null>>([]);
   const paginationVersionRef = useRef(0);
@@ -319,26 +328,32 @@ export default function Home() {
   }, [articleHtml, autoStructure, layoutStyle, manualTypesetPreview, numberedDotStyle, previewPresentation]);
   const paginationHtml = `${firstPageHtml}${replaceLeadCardPlaceholders(presentationArticleHtml, leadCardHtml)}${riskNoteHtml}`;
   const deferredFontHtml = useDeferredValue(paginationHtml);
-  const fontText = useMemo(() => {
+  // Only visible copy should trigger a download of the complete fonts.
+  const footer = footerText.trim() || labName.trim();
+  const coverText = firstPageContent ? "" : title + subtitle + labName + (layoutStyle === "dataIndex" ? "" : coverCredit);
+  const posterFontKey = useMemo(() => {
+    if (!workspaceReady) return "core";
     const content = typeof DOMParser === "undefined" ? "" : new DOMParser().parseFromString(deferredFontHtml, "text/html").body.textContent || "";
-    return (POSTER_FONT_SAMPLE + content + title + subtitle + pageBrand + footerText + labName + coverCredit).replace(/\s/g, "");
-  }, [deferredFontHtml, title, subtitle, pageBrand, footerText, labName, coverCredit]);
-  const useCoreFonts = useMemo(() => coveredByPosterCore(fontText), [fontText]);
-  const fontFamilies = useCoreFonts ? POSTER_CORE_FAMILIES : POSTER_FONT_FAMILIES;
-  // Components such as footers and publication cards use both faces
-  // irrespective of the selected title and body fonts.
-  const posterFamilies = useMemo(() => [fontFamilies.serif, fontFamilies.sans], [fontFamilies]);
-  const posterFontKey = posterFamilies.join(":");
-  // Wait for initial restore before either the UI or preview can request a face.
-  // A draft with uncommon glyphs then fetches the complete fonts, not both sets.
+    return coveredByPosterCore((content + pageBrand + footer + coverText).replace(/\s/g, "")) ? "core" : "full";
+  }, [workspaceReady, deferredFontHtml, pageBrand, footer, coverText]);
+  // Restore the draft before starting network requests for either font pair.
   const fontSelectionReady = workspaceReady && (posterFontStatus !== null || deferredFontHtml === paginationHtml);
-  const workspaceFontStyle = {
-    "--font-source-han-sans": `${fontFamilies.sans}, "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif`,
-    "--font-source-han-serif": `${fontFamilies.serif}, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif`,
-    fontFamily: "var(--font-source-han-sans)",
+  const posterStyle = {
+    "--poster-paper": paperColor,
+    "--poster-accent": accentColor,
+    "--poster-text": textColor,
+    "--poster-highlight": highlightColor,
+    "--poster-on-accent": themeTokens.onAccent,
+    "--poster-muted": themeTokens.mutedText,
+    "--poster-accent-soft": themeTokens.softAccent,
+    "--poster-accent-softer": themeTokens.softerAccent,
+    "--poster-accent-border": themeTokens.borderAccent,
+    "--poster-title-font": titleFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
+    "--poster-body-font": bodyFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
   } as React.CSSProperties;
-  const posterFontsReady = deferredFontHtml === paginationHtml && posterFontStatus?.key === posterFontKey && posterFontStatus.status === "ready";
+  const posterFontsReady = ZhepageEditor !== null && deferredFontHtml === paginationHtml && posterFontStatus?.key === posterFontKey && posterFontStatus.status === "ready";
   const posterFontsFailed = posterFontStatus?.key === posterFontKey && posterFontStatus.status === "failed";
+  const posterFontsSlow = posterFontStatus?.key === posterFontKey && posterFontStatus.status === "slow";
   const paginationInputKey = useMemo(() => JSON.stringify([
     paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision, posterFontKey,
   ]), [paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, layoutStyle, pageOffset, paginationRevision, posterFontKey]);
@@ -356,8 +371,7 @@ export default function Home() {
   ]), [paginationInputKey, formatKey, title, subtitle, pageBrand, footerText, labName, coverCredit, paperColor, accentColor, textColor, highlightColor]);
   const { exporting, exportOne, exportAll, collectAssets } = usePosterExport({
     exportVersionRef, pageRefs, contentPages, pageOffset, totalPages,
-    format, formatKey, title, paperColor, fontKey: `${titleFont}:${bodyFont}:${useCoreFonts ? "core" : "full"}`,
-    waitForFonts: () => waitForPosterFonts(posterFamilies),
+    format, formatKey, title, paperColor,
     setShowAllPreviewPages, onNotice: setNotice,
   });
   const leadCardCount = (articleHtml.match(/lead-card-placeholder/g) || []).length;
@@ -394,22 +408,46 @@ export default function Home() {
     importRequestRef.current = null;
   }, []);
 
+  const retryFonts = useCallback(() => {
+    restartFontRef.current = posterFontsSlow ? posterFontKey : null;
+    setPosterFontStatus(null);
+    setFontAttempt((attempt) => attempt + 1);
+  }, [posterFontKey, posterFontsSlow]);
+
   useEffect(() => {
-    let cancelled = false;
-    // Do not start work for starter content before local draft restore.
+    if (!posterFontsFailed && !posterFontsSlow) return;
+    window.addEventListener("online", retryFonts);
+    return () => window.removeEventListener("online", retryFonts);
+  }, [posterFontsFailed, posterFontsSlow, retryFonts]);
+
+  useEffect(() => {
     if (!fontSelectionReady) return;
-    // Only explicit poster faces gate layout; unrelated UI fonts may still be loading.
-    waitForPosterFonts(posterFamilies)
-      .then(() => {
-        if (!cancelled) setPosterFontStatus({ key: posterFontKey, status: "ready" });
-      })
-      .catch(() => {
-        if (!cancelled) setPosterFontStatus({ key: posterFontKey, status: "failed" });
-      });
+    // Abort after cleanup so the old rejection cannot erase an import notice.
+    if (restartFontRef.current === posterFontKey) interruptPosterDownloads(posterFontKey);
+    restartFontRef.current = null;
+    let cancelled = false;
+    const slowTimer = window.setTimeout(() => {
+      setPosterFontStatus({ key: posterFontKey, status: "slow" });
+    }, 8000);
+    loadPosterFonts(posterFontKey).then(() => {
+      window.clearTimeout(slowTimer);
+      if (!cancelled) setPosterFontStatus({ key: posterFontKey, status: "ready" });
+    }, () => {
+      window.clearTimeout(slowTimer);
+      if (cancelled) return;
+      setPosterFontStatus({ key: posterFontKey, status: "failed" });
+      if (importPendingRef.current === noticeVersionRef.current || paginationOptimizationRef.current?.noticeVersion === noticeVersionRef.current) {
+        setNotice({ tone: "error", text: "内容已保留，请在预览区重试字体加载" });
+        paginationFailedRef.current = noticeVersionRef.current;
+      }
+      paginationOptimizationRef.current = null;
+      importPendingRef.current = null;
+    });
     return () => {
       cancelled = true;
+      window.clearTimeout(slowTimer);
     };
-  }, [fontSelectionReady, posterFamilies, posterFontKey]);
+  }, [fontSelectionReady, posterFontKey, fontAttempt, setNotice]);
 
   useLayoutEffect(() => {
     exportVersionRef.current = paginationReady
@@ -427,6 +465,7 @@ export default function Home() {
       if (cancelled || version !== paginationVersionRef.current) return;
       try {
         const result = paginateArticle(paginationHtml, measure, paginationHeight);
+        setPreviewFont(posterFontKey);
         setContentPages(result.pages);
         setPageUsage(result.usage);
         setPaginationState({ inputKey: paginationInputKey, version, status: "ready", error: "" });
@@ -502,11 +541,11 @@ export default function Home() {
       cancelled = true;
       if (updateTimer) window.clearTimeout(updateTimer);
     };
-  }, [paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, posterFontsReady, paginationRevision, pageOffset, layoutStyle, paginationInputKey, setNotice]);
+  }, [paginationHtml, paginationHeight, preserveStyles, typeScale, lineHeight, titleFont, bodyFont, posterFontsReady, posterFontKey, paginationRevision, pageOffset, layoutStyle, paginationInputKey, setNotice]);
 
   /* Workspace restoration intentionally hydrates many independent controls once. */
   /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY)
         || window.localStorage.getItem(LEGACY_WORKSPACE_STORAGE_KEY);
@@ -588,11 +627,6 @@ export default function Home() {
   }, [workspaceReady, mode, formatKey, url, rawHtml, markdownInput, title, subtitle, labName, coverCredit, pageBrand, footerText, layoutStyle, autoStructure, numberedDotStyle, previewPresentation, articleHtml, firstPageContent, preserveStyles, typeScale, lineHeight, bottomReserve, themeKey, paperColor, accentColor, textColor, highlightColor, titleFont, bodyFont, showRiskNote, riskTitle, riskText, publicationName, publicationCopy, leadGuide, qrDataUrl, customThemePresets, riskPresets, setNotice]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setEditorModuleReady(true), 900);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
     if (!importOpen && !helpOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -628,7 +662,6 @@ export default function Home() {
       setNotice({ tone: "error", text: "正文图片仍在读取，请等待插入完成后再打开导入窗口" });
       return;
     }
-    setEditorModuleReady(true);
     setHelpOpen(false);
     setImportOpen(true);
     window.requestAnimationFrame(() => document.querySelector(".section-title-row")?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -651,10 +684,8 @@ export default function Home() {
     setAutoStructure(true);
     setManualTypesetPreview(true);
     setPreviewPresentation("beautified");
-    setNotice({
-      tone: "neutral",
-      text: "内容已按原富文本格式读取，正在计算完整分页…",
-    });
+    setPaginationRevision((revision) => revision + 1);
+    setNotice({ tone: "neutral", text: "正文已导入，可继续编辑" });
     importPendingRef.current = noticeVersionRef.current;
   }, [preserveStyles, setNotice]);
 
@@ -870,8 +901,10 @@ export default function Home() {
       }
     }
   }
+  if (!ZhepageEditor) return null;
+  const editorReady = ZhepageEditor !== EditorFallback && ZhepageEditor !== EditorLoadError;
   return (
-    <main className="app-shell" style={fontSelectionReady ? workspaceFontStyle : undefined}>
+    <main className="app-shell">
       <header className="topbar">
         <div className="brand-lockup">
           <span className="brand-mark">折</span>
@@ -935,7 +968,7 @@ export default function Home() {
               {qrDataUrl ? <><img src={qrDataUrl} alt="已上传的二维码预览" /><button type="button" className="qr-remove" onClick={() => setQrDataUrl("")}>移除</button></> : <span>支持 PNG / JPG / WebP，完整保留二维码</span>}
             </div>
             <div className="lead-card-actions">
-              <button className="primary" onMouseDown={(event) => event.preventDefault()} onClick={insertLeadCard}>在光标处插入领取卡</button>
+              <button className="primary" disabled={!editorReady} onMouseDown={(event) => event.preventDefault()} onClick={insertLeadCard}>在光标处插入领取卡</button>
               {leadCardCount > 0 && <button onClick={removeLeadCards}>移除全部（{leadCardCount}）</button>}
             </div>
             <small className="module-tip">先在下方编辑框放置光标，再点击插入。卡片文案与二维码修改后会实时同步。</small>
@@ -946,7 +979,7 @@ export default function Home() {
               <span className="eyebrow">03 · 排版编辑</span>
               <button className="import-trigger" type="button" onClick={openImportDialog} disabled={mainImagesPending}>{mainImagesPending ? "图片读取中…" : "＋ 一键导入"}</button>
             </div>
-            {editorModuleReady ? <Suspense fallback={<EditorFallback />}><ZhepageEditor
+            {workspaceReady ? <ZhepageEditor
               html={articleHtml}
               revision={editorRevision}
               accentColor={accentColor}
@@ -962,7 +995,7 @@ export default function Home() {
               onImageReadPendingChange={handleMainImagesPending}
               onAutoTypeset={applyAutomaticTypeset}
               onNotice={(text, tone = "success") => setNotice({ tone, text })}
-            /></Suspense> : <EditorFallback />}
+            /> : <EditorFallback />}
             <div className="editor-note"><span>格式按钮具有激活态，再次点击即可取消；鼠标悬停按钮可查看说明。</span></div>
 
           </section>
@@ -1051,7 +1084,7 @@ export default function Home() {
                   <label><span>页底留白 <b>{bottomReserve}px</b></span><input type="range" min="0" max="180" step="20" value={bottomReserve} onChange={(event) => setBottomReserve(Number(event.target.value))} /></label>
                 </div>
                 <button type="button" className="restore-layout-button" onClick={restoreLayoutRecommendedSettings}>恢复「{layoutPreset.name}」推荐设置</button>
-                <div className="pagination-actions"><button type="button" className="smart-pagination-button" onClick={optimizePagination}>自动优化分页</button></div>
+                <div className="pagination-actions"><button type="button" className="smart-pagination-button" onClick={optimizePagination} disabled={!posterFontsReady}>自动优化分页</button></div>
                 <small className={`pagination-health ${sparsePageIndex >= 0 ? "warning" : "good"}`}>{sparsePageIndex >= 0 ? `第 ${sparsePageIndex + 1} 页留白较多，可尝试自动优化` : "正文会保真跨页续排，优化不会改写文字"}</small>
                 <details className="custom-colors">
                   <summary>高级自定义颜色</summary>
@@ -1113,7 +1146,7 @@ export default function Home() {
 
         <section className="preview-workspace">
           <div className="workspace-heading">
-            <div><span className="eyebrow" aria-live="polite">{!paginationReady && contentPageCount > 0 ? "预览更新中 · 暂示上次排版" : "实时预览"}</span><h2>{contentPageCount ? `${totalPages} 张贴图` : paginationError ? "排版失败" : "正在排版"} · {format.label}</h2></div>
+            <div><span className="eyebrow" aria-live="polite">{!paginationReady && contentPageCount > 0 ? "预览更新中 · 暂示上次排版" : "实时预览"}</span><h2>{posterFontsFailed ? "预览暂停" : contentPageCount ? `${totalPages} 张贴图` : paginationError ? "排版失败" : "正在排版"} · {format.label}</h2></div>
             <div className="preview-toolbar" aria-label="预览导航">
               <div className="preview-pager">
                 <button type="button" onClick={() => goToPreviewPage(activePreviewPage - 1)} disabled={!totalPages || activePreviewPage === 0} aria-label="上一页">‹</button>
@@ -1133,8 +1166,16 @@ export default function Home() {
             {Array.from({ length: totalPages }, (_, index) => <button key={index} type="button" className={activePreviewPage === index ? "active" : ""} onClick={() => goToPreviewPage(index)}>{index + 1}</button>)}
           </div>
 
-          {posterFontsFailed && <div className="poster-font-loading" role="alert"><div><b>思源字体未能加载</b><span>内容仍保留。请检查网络后刷新页面；字体就绪前不会用替代字体排版或导出。</span></div></div>}
-          {!posterFontsReady && !posterFontsFailed && !contentPageCount && <div className="poster-font-loading" role="status"><div><i aria-hidden="true" /><b>正在载入思源字体</b><span>字体完成后再计算分页，确保 Windows 与 macOS 一致</span></div></div>}
+          {posterFontsFailed && <div className="poster-font-loading" role="alert"><div>
+            <b>思源字体未能加载</b>
+            <span>可以继续编辑。联网后会自动重试，字体就绪后再分页和导出。</span>
+            <button type="button" className="smart-pagination-button" onClick={retryFonts}>重新加载字体</button>
+          </div></div>}
+          {!posterFontsReady && !posterFontsFailed && (!contentPageCount || posterFontsSlow) && <div className="poster-font-loading" role="status"><div>
+            <i aria-hidden="true" /><b>{posterFontsSlow ? "字体下载较慢，仍在加载" : "正在载入思源字体"}</b>
+            <span>{posterFontKey === "full" ? "稿件中有非常用字，正在加载完整字库。" : ""}可以先编辑或导入正文，字体就绪后会自动分页。</span>
+            {posterFontsSlow && <button type="button" className="smart-pagination-button" onClick={retryFonts}>重新加载字体</button>}
+          </div></div>}
           {posterFontsReady && !paginationReady && !contentPageCount && <div className="poster-font-loading" role="status"><div>
             {!paginationError && <i aria-hidden="true" />}
             <b>{paginationError ? "当前内容排版失败" : "正在排版当前内容"}</b>
@@ -1145,17 +1186,8 @@ export default function Home() {
           <div className={`poster-grid ${posterFontsReady || contentPageCount > 0 ? "fonts-ready" : "fonts-loading"}`} aria-busy={!paginationReady} style={{
             "--page-height": `${format.height}px`,
             ...(previewScale ? { "--preview-scale": previewScale } : {}),
-            "--poster-paper": paperColor,
-            "--poster-accent": accentColor,
-            "--poster-text": textColor,
-            "--poster-highlight": highlightColor,
-            "--poster-on-accent": themeTokens.onAccent,
-            "--poster-muted": themeTokens.mutedText,
-            "--poster-accent-soft": themeTokens.softAccent,
-            "--poster-accent-softer": themeTokens.softerAccent,
-            "--poster-accent-border": themeTokens.borderAccent,
-            "--poster-title-font": titleFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
-            "--poster-body-font": bodyFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
+            ...posterStyle,
+            ...posterFontStyle(previewFont),
           } as React.CSSProperties}>
             {!firstPageContent && visiblePageCount > 0 && <div className={`poster-wrap ${activePreviewPage === 0 ? "active" : ""}`} role="button" tabIndex={0} aria-label="选择封面预览" onClick={() => setActivePreviewPage(0)} onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") setActivePreviewPage(0);
@@ -1186,7 +1218,7 @@ export default function Home() {
                   <div className="article-viewport" style={{ height: contentHeight }}>
                     <div className={`article-flow ${layoutClass} ${preserveStyles ? "preserve" : "unified"}`} style={{ "--type-scale": typeScale, "--article-leading": lineHeight } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: pageHtml }} />
                   </div>
-                  <footer><span>{footerText.trim() || labName.trim()}</span><span>{pageIndex + 1} / {contentPageCount}</span></footer>
+                  <footer><span>{footer}</span><span>{pageIndex + 1} / {contentPageCount}</span></footer>
                   <button className="page-export" onClick={() => exportOne(pageIndex + pageOffset)} disabled={exporting || !paginationReady} aria-label={`导出第 ${pageIndex + pageOffset + 1} 页`}>↓</button>
                 </article>
               </div>
@@ -1197,21 +1229,11 @@ export default function Home() {
             显示后面的全部 {totalPages - 4} 张贴图
           </button>}
 
-          <div className="measure-viewport" aria-hidden="true" style={{ height: contentHeight }}>
+          <div className="measure-viewport" aria-hidden="true" style={{ height: contentHeight, ...posterFontStyle(posterFontKey) }}>
             <div ref={measureRef} className={`article-flow article-measure ${layoutClass} ${preserveStyles ? "preserve" : "unified"}`} style={{
               "--type-scale": typeScale,
               "--article-leading": lineHeight,
-              "--poster-paper": paperColor,
-              "--poster-accent": accentColor,
-              "--poster-text": textColor,
-              "--poster-highlight": highlightColor,
-              "--poster-on-accent": themeTokens.onAccent,
-              "--poster-muted": themeTokens.mutedText,
-              "--poster-accent-soft": themeTokens.softAccent,
-              "--poster-accent-softer": themeTokens.softerAccent,
-              "--poster-accent-border": themeTokens.borderAccent,
-              "--poster-title-font": titleFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
-              "--poster-body-font": bodyFont === "serif" ? "var(--font-source-han-serif)" : "var(--font-source-han-sans)",
+              ...posterStyle,
             } as React.CSSProperties} />
           </div>
         </section>
@@ -1223,6 +1245,7 @@ export default function Home() {
         title={title}
         sourceFormat={formatKey}
         canCollect={paginationReady && !exporting}
+        previewError={posterFontsFailed ? "思源字体未能加载，请关闭弹窗后在预览区重试。" : paginationError}
         collectAssets={collectAssets}
         riskNote={{ enabled: showRiskNote, title: riskTitle, text: riskText }}
         onClose={() => setDraftSyncOpen(false)}
@@ -1249,7 +1272,6 @@ export default function Home() {
             {(["url", "html", "editor", "markdown"] as InputMode[]).map((item) => (
               <button key={item} className={mode === item ? "active" : ""} disabled={working || importImagesPending} onClick={() => {
                 setMode(item);
-                if (item === "editor") setEditorModuleReady(true);
                 setNotice({
                   tone: "neutral",
                   text: item === "url" ? "请输入公开文章链接"
@@ -1266,7 +1288,7 @@ export default function Home() {
           <div className="import-modal-content">
             {mode === "url" && <div className="field-stack"><label htmlFor="article-url">公开文章地址</label><textarea id="article-url" className="url-input" value={url} onChange={(event) => setUrl(event.target.value)} spellCheck={false} disabled={working} /><small>已重点适配微信公众号；其他公开 article / main 页面也可尝试。</small></div>}
             {mode === "html" && <div className="field-stack"><label htmlFor="article-html">HTML 源码</label><textarea id="article-html" className="code-input" value={rawHtml} onChange={(event) => setRawHtml(event.target.value)} spellCheck={false} disabled={working} /></div>}
-            {mode === "editor" && <div className="field-stack"><div className="field-label">粘贴富文本</div>{editorModuleReady ? <Suspense fallback={<EditorFallback />}><ZhepageEditor
+            {mode === "editor" && <div className="field-stack"><div className="field-label">粘贴富文本</div><ZhepageEditor
               compact
               html={sourceEditorHtml}
               revision={editorRevision}
@@ -1275,7 +1297,7 @@ export default function Home() {
               onChange={handleSourceEditorChange}
               onImageReadPendingChange={handleImportImagesPending}
               onNotice={(text, tone = "success") => setNotice({ tone, text })}
-            /></Suspense> : <EditorFallback />}</div>}
+            /></div>}
             {mode === "markdown" && <div className="field-stack">
               <label htmlFor="article-markdown">Markdown 内容</label>
               <textarea id="article-markdown" className="code-input markdown-import-input" value={markdownInput} onChange={(event) => setMarkdownInput(event.target.value)} placeholder={'# 标题\n\n支持 **粗体**、*斜体*、==高亮==、引用、列表和表格。'} spellCheck={false} disabled={working} />
@@ -1290,7 +1312,7 @@ export default function Home() {
           </label>
           <div className="import-modal-actions">
             <button type="button" onClick={closeImportDialog}>取消</button>
-            <button className="primary" type="button" onClick={generatePosters} disabled={working || (mode === "editor" && importImagesPending)}>{working ? "正在导入…" : mode === "editor" && importImagesPending ? "图片读取中…" : "导入并替换正文 →"}</button>
+            <button className="primary" type="button" onClick={generatePosters} disabled={working || (mode === "editor" && (!editorReady || importImagesPending))}>{working ? "正在导入…" : mode === "editor" && importImagesPending ? "图片读取中…" : "导入并替换正文 →"}</button>
           </div>
           <div className={`inline-notice ${notice.tone}`} role="status" aria-live="polite"><i />{notice.text}</div>
         </section>

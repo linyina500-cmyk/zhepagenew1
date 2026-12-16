@@ -33,15 +33,12 @@ export const PUBLIC_FILES = [
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const zipDate = new Date("2026-09-28T00:00:00.000Z");
 
-export function verifyDigest(bytes, expected, algorithm = "sha256", encoding = "hex") {
-  if (createHash(algorithm).update(bytes).digest(encoding) !== expected) throw new Error("下载文件校验失败，已停止打包。");
-}
 async function digestFile(path, algorithm = "sha256", encoding = "hex") {
   const hash = createHash(algorithm);
   for await (const bytes of createReadStream(path)) hash.update(bytes);
   return hash.digest(encoding);
 }
-async function downloadVerified(url, path, expected, algorithm = "sha256", encoding = "hex") {
+export async function downloadVerified(url, path, expected, algorithm = "sha256", encoding = "hex") {
   await mkdir(dirname(path), { recursive: true });
   let exists = true;
   try { await stat(path); } catch (error) { if (error.code !== "ENOENT") throw error; exists = false; }

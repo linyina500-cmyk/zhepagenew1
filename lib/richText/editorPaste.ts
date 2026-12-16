@@ -4,17 +4,13 @@ import { DOMParser as ProseMirrorDOMParser, DOMSerializer } from "@tiptap/pm/mod
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Mark } from "@tiptap/pm/model";
 import type { EditorProps } from "@tiptap/pm/view";
-import { IMAGE_LIMITS, RICH_TEXT_LIMITS, embeddedImageByteLength, imageLimitMessage, normalizeRichHtmlDocument, richTextHtmlLimitMessage, richTextLimitMessage } from "./normalizeRichHtml";
+import { IMAGE_LIMITS, RICH_TEXT_LIMITS, embeddedImageByteLength, imageLimitMessage, normalizeRichHtmlDocument, parseRichHtmlWithLimits, richTextLimitMessage } from "./normalizeRichHtml";
 import { insertImageFiles, isTemporaryImageUrl } from "./editorImages";
 
 type Notice = (text: string, tone?: "success" | "error") => void;
 
 export function preparePastedHtml(html: string) {
-  const sourceLimit = richTextHtmlLimitMessage(html);
-  if (sourceLimit) throw new Error(sourceLimit);
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-  const inputLimit = richTextLimitMessage(html, parsed.body);
-  if (inputLimit) throw new Error(inputLimit);
+  const parsed = parseRichHtmlWithLimits(html);
   parsed.body.querySelectorAll<HTMLElement>("*").forEach((element) => {
     if (!element.hasAttribute("style")) return;
     for (const property of ["font-size", "line-height", "font-family", "letter-spacing"]) element.style.removeProperty(property);

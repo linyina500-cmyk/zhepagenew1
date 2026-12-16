@@ -237,7 +237,6 @@ export function createWechatHandler({ deviceId, store, apiFactory = (credentials
     if (typeof path !== "string" || !path.startsWith("/api/wechat/")) return null;
     try {
       if (path.includes("?") || path.includes("#")) throw new RequestError("接口不接收网址查询参数");
-      if (method === "GET" && path === "/api/wechat/connection") return reply(200, { deviceId, busy: locks.size > 0 });
       if (method === "GET" && path === "/api/wechat/accounts") return reply(200, { accounts: [...sessions.values()].map(({ account }) => account) });
       if (method === "POST" && path === "/api/wechat/accounts/connect") return reply(200, { account: await connect(body) });
       const scoped = /^\/api\/wechat\/accounts\/([a-f0-9]{20})(\/.*)$/u.exec(path);

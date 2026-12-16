@@ -53,7 +53,7 @@ export async function startAgent({ inspect, prepare, bootstrap, ready, pause, at
   let state = await inspect();
   if (!state.pid) {
     // bootstrap must tolerate a concurrent start only if the same job exists.
-    await bootstrap(state.registered);
+    await bootstrap();
   }
   for (let index = 0; index < attempts; index++) {
     state = await inspect();
@@ -110,8 +110,6 @@ export async function stopAgent({ inspect, connection, terminate, pause, attempt
 }
 
 async function main(action) {
-  if (!["darwin", "win32"].includes(process.platform)) throw new Error("本机助手支持 Windows 和 Mac。");
-  if (!["start", "stop", "status", "uninstall"].includes(action)) throw new Error("请选择启动、停止、查看状态或停用自动启动。");
   const directory = await lstat(privateDir);
   const configPath = resolve(privateDir, "config.env");
   const configFile = await lstat(configPath);

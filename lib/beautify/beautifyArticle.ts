@@ -85,9 +85,7 @@ export function beautifyArticle(html: string, options: AutoTypesetOptions = {}):
   parsed.body.querySelectorAll<HTMLParagraphElement>("p").forEach((paragraph) => {
     if (isInsideImportedLayout(paragraph)) return;
     const text = paragraph.textContent?.trim() || "";
-    const hasMedia = Boolean(paragraph.querySelector("img,video,iframe,table"));
-    if (!text && !hasMedia) return;
-    if (text.length > 52) return;
+    if (!text || text.length > 52) return;
     const isConclusion = CONCLUSION_HEADING.test(text);
     if (!isConclusion && !NUMBERED_HEADING.test(text) && !SECTION_HEADING.test(text)) return;
     const heading = promoteParagraph(parsed, paragraph, isConclusion ? "h2" : "h3");
@@ -149,7 +147,7 @@ export function beautifyArticle(html: string, options: AutoTypesetOptions = {}):
     const isCaption = paragraph.classList.contains("image-caption") || /^图[:：]/.test(text) && text.length <= 140;
     if (/^图[:：]/.test(text) && text.length <= 140) desiredClasses.add("auto-image-caption");
     const ratio = emphasisRatio(paragraph, text.length);
-    const numericSignals = text.match(/(?:\d[\d,.]*%?|\d+(?:\.\d+)?(?:万|亿|元|倍|股|户))/g)?.length || 0;
+    const numericSignals = text.match(/\d[\d,.]*%?/g)?.length || 0;
     if (text && paragraph !== firstArticleParagraph && !isCaption) {
       if (text.length >= 32 && text.length <= 190 && numericSignals >= 2 && ratio >= 0.38) {
         desiredClasses.add("auto-data-callout");

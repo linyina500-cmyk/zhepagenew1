@@ -19,11 +19,10 @@ test("first start needs no terminal input and creates only this device's random 
   assert.equal((await ensureLocalConfig({ paths })).created, true);
   const config = parseEnv(await readFile(paths.configPath, "utf8"));
   assert.match(config.WECHAT_SYNC_TOKEN, /^[a-f0-9]{64}$/u);
-  assert.equal(config.WECHAT_HOST, "127.0.0.1");
   assert.equal(config.WECHAT_PORT, "8788");
   assert.equal(config.WECHAT_DATA_DIR, paths.jobsDir);
   assert.equal((await stat(config.WECHAT_DATA_DIR)).isDirectory(), true);
-  assert.deepEqual(Object.keys(config).sort(), ["WECHAT_DATA_DIR", "WECHAT_HOST", "WECHAT_PORT", "WECHAT_SYNC_TOKEN"]);
+  assert.deepEqual(Object.keys(config).sort(), ["WECHAT_DATA_DIR", "WECHAT_PORT", "WECHAT_SYNC_TOKEN"]);
   if (process.platform !== "win32") {
     assert.equal((await stat(paths.privateDir)).mode & 0o777, 0o700);
     assert.equal((await stat(paths.configPath)).mode & 0o777, 0o600);

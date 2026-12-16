@@ -1,3 +1,4 @@
+import { createStepWaiter } from "./createStepWaiter";
 import type { DraftImage, DraftPlatform } from "./types";
 
 export const PLATFORM_IMAGE_SIZES = {
@@ -15,25 +16,7 @@ export function fitImageRect(sourceWidth: number, sourceHeight: number, targetWi
 }
 
 class ImageAdaptError extends Error {}
-const STEP_TIMEOUT_MS = 15_000;
-
-function bounded<T>(work: () => Promise<T>, signal: AbortSignal | undefined, timeoutMessage: string): Promise<T> {
-  signal?.throwIfAborted();
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      callback();
-    };
-    const abort = () => finish(() => reject(signal?.reason));
-    const timer = setTimeout(() => finish(() => reject(new ImageAdaptError(timeoutMessage))), STEP_TIMEOUT_MS);
-    signal?.addEventListener("abort", abort, { once: true });
-    Promise.resolve().then(() => { signal?.throwIfAborted(); return work(); }).then((value) => finish(() => resolve(value)), (error: unknown) => finish(() => reject(error)));
-  });
-}
+const bounded = createStepWaiter(15_000, ImageAdaptError);
 
 async function checkFileType(blob: Blob, signal?: AbortSignal) {
   if (!blob.size || !["image/png", "image/jpeg"].includes(blob.type)) throw new ImageAdaptError("请使用有效的 PNG 或 JPEG 图片");

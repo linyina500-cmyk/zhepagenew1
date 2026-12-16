@@ -1,16 +1,25 @@
-import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import ts from "typescript";
+import { build } from "vite";
 import type * as Adapter from "../../lib/draftSync/adaptImages";
 
 type AdapterWindow = Window & { imageAdapter: typeof Adapter };
-const moduleSource = ts.transpileModule(await readFile("lib/draftSync/adaptImages.ts", "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+let moduleSource: string;
+test.beforeAll(async () => {
+  const result = await build({
+    configFile: false, publicDir: false, logLevel: "silent",
+    build: {
+      write: false,
+      lib: { entry: "lib/draftSync/adaptImages.ts", formats: ["iife"], name: "imageAdapter" },
+    },
+  });
+  const bundle = Array.isArray(result) ? result[0] : result;
+  if (!("output" in bundle)) throw new Error("Image adapter bundle missing");
+  moduleSource = bundle.output[0].code;
+});
 
 test.beforeEach(async ({ page }) => {
   await page.setContent('<!doctype html><html lang="zh-CN"><title>图片适配像素验证</title><body></body></html>');
-  await page.addScriptTag({ type: "module", content: `${moduleSource}\nwindow.imageAdapter = { PLATFORM_IMAGE_SIZES, fitImageRect, adaptDraftImages };` });
+  await page.addScriptTag({ content: moduleSource });
 });
 
 test("real image adaptation preserves all four corners, white margins, transparency and original bytes for both platforms", async ({ page }) => {

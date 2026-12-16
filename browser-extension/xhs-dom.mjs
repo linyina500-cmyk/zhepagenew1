@@ -220,11 +220,14 @@ export function draftPageCommand({ action, selectors, image, title, body, draftI
     .filter((element, _index, elements) => !elements.some((other) => other !== element && element.contains(other)));
   const url = new URL(location.href);
   if (url.origin !== "https://creator.xiaohongshu.com" || url.pathname !== "/publish/publish" || url.searchParams.get("target") !== "image") return { ok: false, reason: "wrong_page" };
-  const entry = matches(/^草稿箱\s*[（(]\d+[）)]$/u);
-  const tabs = matches(/^图文笔记\s*[（(]\d+[）)]$/u);
-  if (action === "list-state") return { ok: true, entryCount: entry.length, tabCount: tabs.length, count: tabs.length === 1 ? Number(/[（(](\d+)[）)]/u.exec(text(tabs[0]))?.[1]) : null };
+  const entryPattern = /^草稿箱\s*[（(]\d+[）)]$/u;
+  const tabPattern = /^图文笔记\s*[（(]\d+[）)]$/u;
+  if (action === "list-state") {
+    const entry = matches(entryPattern), tabs = matches(tabPattern);
+    return { ok: true, entryCount: entry.length, tabCount: tabs.length, count: tabs.length === 1 ? Number(/[（(](\d+)[）)]/u.exec(text(tabs[0]))?.[1]) : null };
+  }
   if (action === "open-drafts" || action === "image-tab") {
-    const targets = action === "open-drafts" ? entry : tabs;
+    const targets = matches(action === "open-drafts" ? entryPattern : tabPattern);
     if (targets.length !== 1) return { ok: false, reason: "ambiguous" };
     targets[0].click(); return { ok: true };
   }
@@ -260,8 +263,7 @@ export function draftPageCommand({ action, selectors, image, title, body, draftI
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
       // Let the native editing/input event update ProseMirror's own document.
       // Direct innerHTML assignment would only change the displayed DOM.
-      if (value) return document.execCommand("insertText", false, value);
-      return document.execCommand("delete", false);
+      return document.execCommand("insertText", false, value);
     };
     if (titles[0] instanceof HTMLInputElement) {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;

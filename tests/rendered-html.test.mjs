@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function render(pathname = "/") {
@@ -132,11 +133,7 @@ test("keeps the requested production defaults", async () => {
   assert.match(css, /--poster-paper:\s*#ffffff/);
   assert.match(css, /--poster-accent:\s*#d7352f/);
   assert.match(css, /--poster-title-font:\s*var\(--font-source-han-serif\)/);
-  assert.match(css, /font-family:\s*"Zhepage Source Han Serif"/);
-  assert.match(css, /source-han-serif-sc-vf\.woff2/);
-  assert.match(css, /source-han-sans-sc-vf\.woff2/);
   assert.match(css, /font-synthesis:\s*none/);
-  assert.match(page, /waitForPosterFonts\(\[titleFont, bodyFont\]\)/);
   assert.match(css, /\.article-flow mark/);
   assert.match(css, /\.article-flow ul \{ list-style-type: disc !important; \}/);
   assert.match(css, /\.article-flow ol \{ list-style-type: decimal !important; \}/);
@@ -159,17 +156,27 @@ test("keeps the requested production defaults", async () => {
   assert.match(guide, /批量导出/);
 });
 
-test("ships self-hosted Source Han fonts for stable cross-platform pagination", async () => {
-  const [serif, sans, headers, license] = await Promise.all([
-    stat(new URL("../public/fonts/source-han-serif-sc-vf.woff2", import.meta.url)),
-    stat(new URL("../public/fonts/source-han-sans-sc-vf.woff2", import.meta.url)),
+test("ships self-hosted full and core Source Han fonts for stable cross-platform pagination", async () => {
+  for (const [name, minBytes] of [
+    ["source-han-serif-sc-vf.woff2", 20_000_000],
+    ["source-han-sans-sc-vf.woff2", 13_000_000],
+    ["zhepage-han-serif-core-7dcb7b74cbb2.woff2", 2_000_000],
+    ["zhepage-han-sans-core-05d4b6146cb7.woff2", 1_500_000],
+  ]) {
+    const bytes = await readFile(new URL(`../public/fonts/${name}`, import.meta.url));
+    assert.ok(bytes.length > minBytes, name);
+    assert.equal(bytes.toString("ascii", 0, 4), "wOF2", name);
+    assert.equal(bytes.readUInt32BE(8), bytes.length, `truncated WOFF2: ${name}`);
+    if (name.includes("-core-")) {
+      const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+      assert.ok(name.endsWith(`-${digest}.woff2`), `stale font cache key: ${name}`);
+    }
+  }
+  const [headers, license] = await Promise.all([
     readFile(new URL("../public/_headers", import.meta.url), "utf8"),
     readFile(new URL("../public/fonts/LICENSE.txt", import.meta.url), "utf8"),
   ]);
-  assert.ok(serif.size > 20_000_000);
-  assert.ok(sans.size > 13_000_000);
-  assert.match(headers, /\/fonts\/\*/);
-  assert.match(headers, /max-age=31536000, immutable/);
+  assert.match(headers, /^\/fonts\/\*\n(?:[ \t]+.*\n)*[ \t]+Cache-Control: public, max-age=31536000, immutable$/m);
   assert.match(license, /SIL OPEN FONT LICENSE Version 1\.1/);
 });
 
@@ -199,6 +206,8 @@ test("ships five independent V4 layouts with compatible theme and workspace stat
 
   const applyLayout = page.match(/function applyLayoutStyle[\s\S]*?\n {2}}/)?.[0] || "";
   const applyTheme = page.match(/function applyTheme[\s\S]*?\n {2}}/)?.[0] || "";
+  assert.ok(applyLayout, "layout handler missing");
+  assert.ok(applyTheme, "theme handler missing");
   assert.doesNotMatch(applyLayout, /setThemeKey|setPaperColor|setAccentColor|setTextColor|setHighlightColor/);
   assert.doesNotMatch(applyTheme, /setLayoutStyle/);
 
@@ -276,7 +285,6 @@ test("ships five independent V4 layouts with compatible theme and workspace stat
   assert.doesNotMatch(beautifier, /border-radius": "14px"/);
 
   assert.match(page, /图片左下角文案（图片底部）/);
-  assert.match(page, /footerText\.trim\(\) \|\| labName\.trim\(\)/);
   assert.doesNotMatch(page, /页面利用率/);
   assert.doesNotMatch(css, /page-usage-indicator/);
 

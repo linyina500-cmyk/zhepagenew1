@@ -89,7 +89,7 @@ export function createPublicationService({ dataDir, accountId, api, jobs }) {
     }
     if (!statuses.has(record.status) || typeof record.message !== "string" || record.status === "submitting"
       || (["publishing", "published", "removed", "blocked"].includes(record.status) && !record.publishId)
-      || (record.status === "published" && (!record.publishId || !record.articleId || !record.urls.length))) {
+      || (record.status === "published" && (!record.articleId || !record.urls.length))) {
       record.status = "needs_confirmation";
       record.message = "发表服务曾中断或记录尚未核对，请在公众号后台检查；不会重新提交发表。";
     }

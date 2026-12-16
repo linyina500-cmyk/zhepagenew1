@@ -18,8 +18,10 @@ try {
     const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
     try{globalThis.fixtureVault=await import(url);}finally{URL.revokeObjectURL(url);}
   },vaultSource);
+  const errors=[];
   const launch=async profile=>{
     const ctx=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,chromiumSandbox:true,args:[`--disable-extensions-except=${directory}`,`--load-extension=${directory}`]});
+    ctx.on('weberror',e=>errors.push(e.error().message));
     for(const site of [origin,previewOrigin])await ctx.route(site+'/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Extension integration fixture</title>'}));
     return ctx;
   };
@@ -33,7 +35,6 @@ try {
     return {page,identity};
   };
   context=await launch(path.join(temporary,'profile'));
-  const errors=[];context.on('weberror',e=>errors.push(e.error().message));
   const first=await pair(context);
   const call={type:'request',token:first.identity.connectionToken,path:'/api/wechat/connection',method:'GET'};
   assert.deepEqual(await request(first.page,call),{status:200,body:{deviceId:first.identity.deviceId,busy:false}});
@@ -55,12 +56,11 @@ try {
   assert.deepEqual(await preview.page.evaluate(async()=>(await fixtureVault.listAccounts()).map(account=>account.name)),['预览站测试公众号'],'adding a main-site account must leave preview records unchanged');
   const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
   const mockWechat=async(worker)=>worker.evaluate(()=>{
-    globalThis.fixtureWechat={blocked:true,writes:0,tokens:0,article:null};
+    globalThis.fixtureWechat={blocked:true,writes:0,article:null};
     globalThis.fetch=async(url,options)=>{
       const parsed=new URL(url),state=globalThis.fixtureWechat;
       if(parsed.origin!=='https://api.weixin.qq.com')throw new Error('Unexpected fixture destination');
       if(parsed.pathname==='/cgi-bin/stable_token'){
-        state.tokens++;
         return Response.json(state.blocked?{errcode:40164,errmsg:'invalid ip 203.0.113.7, not in whitelist'}:{access_token:'fixture-only-token',expires_in:7200});
       }
       if(parsed.pathname==='/cgi-bin/draft/count')return Response.json({total_count:0});
@@ -102,8 +102,10 @@ try {
   const restarted=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
   await mockWechat(restarted);await restarted.evaluate(()=>{fixtureWechat.blocked=false;});
   assert.equal((await request(second.page,connectMessage)).status,200);
-  assert.equal((await request(second.page,resolveMessage)).status,200,'resolution survives extension restart');
-  assert.equal((await request(second.page,{...call,path:`/api/wechat/accounts/${accountId}/jobs/${oldId}`})).body.job.status,'failed');
+  const restored=await request(second.page,{...call,path:`/api/wechat/accounts/${accountId}/jobs/${oldId}`});
+  assert.equal(restored.status,200);
+  assert.equal(restored.body.job.status,'failed','resolution survives extension restart');
+  assert.equal((await request(second.page,resolveMessage)).status,200);
   assert.equal((await request(second.page,submitMessage)).body.job.status,'saved');
   assert.equal(await restarted.evaluate(()=>fixtureWechat.writes),0,'restarted extension must not replay an existing task');
   assert.equal(await restarted.evaluate(`(async()=>{${storeSource};return(await createStore().get('test:blob')).blob.text();})()`),'complete bytes');

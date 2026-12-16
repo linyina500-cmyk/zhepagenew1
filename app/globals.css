@@ -1,46 +1,9 @@
 @import "tailwindcss";
 @import "./components/DraftSyncDialog.css";
 
-/*
- * The poster fonts are shipped with the site instead of relying on whatever
- * CJK fonts happen to be installed on the visitor's computer. This keeps
- * glyph metrics, line wraps and pagination stable across Windows and macOS.
- */
-@font-face {
-  font-family: "Zhepage Source Han Serif";
-  src: url("/fonts/source-han-serif-sc-vf.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "Zhepage Source Han Sans";
-  src: url("/fonts/source-han-sans-sc-vf.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "Zhepage Han Serif Core";
-  src: url("/fonts/zhepage-han-serif-core-7dcb7b74cbb2.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: block;
-}
-
-@font-face {
-  font-family: "Zhepage Han Sans Core";
-  src: url("/fonts/zhepage-han-sans-core-05d4b6146cb7.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: block;
-}
-
 :root {
-  --font-source-han-sans: "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
-  --font-source-han-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  --font-source-han-sans: system-ui, sans-serif;
+  --font-source-han-serif: ui-serif, serif;
   --ink: #20242b;
   --muted: #68707d;
   --paper: #fff7f7;
@@ -396,7 +359,6 @@ select:focus { border-color: var(--brown); box-shadow: 0 0 0 3px var(--focus-rin
 .preview-page-jump button.active { border-color: var(--brown); color: #fff; background: var(--brown); }
 .poster-grid { --preview-scale: .43; --poster-paper: #ffffff; --poster-accent: #d7352f; --poster-text: #292624; --poster-highlight: #ffd66b; --poster-title-font: var(--font-source-han-serif); --poster-body-font: var(--font-source-han-serif); max-width: 1050px; margin: 0 auto; display: grid; grid-template-columns: repeat(2, calc(1080px * var(--preview-scale))); gap: 26px; align-items: start; }
 .poster-page, .poster-page * { font-synthesis: none; }
-.poster-grid.fonts-loading .poster-wrap { opacity: 0; pointer-events: none; }
 .poster-font-loading { max-width: 1050px; min-height: 260px; margin: 0 auto 24px; display: grid; place-items: center; border: 1px solid rgba(200, 31, 49, .14); border-radius: 14px; color: #756b65; background: rgba(255, 255, 255, .82); box-shadow: 0 18px 38px rgba(37, 42, 50, .07); text-align: center; }
 .poster-font-loading div { display: grid; justify-items: center; gap: 10px; }
 .poster-font-loading i { width: 28px; height: 28px; border: 3px solid #eadfe0; border-top-color: var(--brown); border-radius: 50%; animation: poster-font-spin .8s linear infinite; }
@@ -538,7 +500,13 @@ select:focus { border-color: var(--brown); box-shadow: 0 0 0 3px var(--focus-rin
 .article-flow .lead-magnet-card.lead-magnet-card .lead-card-qr { display: block; width: 100% !important; height: 100% !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; object-fit: contain; }
 .article-flow .lead-magnet-card.lead-magnet-card .lead-card-qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2cqw; width: 100%; height: 100%; border: .16cqw dashed #dabb8c; border-radius: .4cqw; color: #9a692d !important; background: #fffaf1 !important; font-size: 1.7cqw; font-weight: 650; }
 .article-flow .lead-magnet-card.lead-magnet-card .lead-card-qr-placeholder span { color: inherit !important; }
-.article-flow .lead-magnet-card.lead-magnet-card .lead-card-qr-placeholder span:first-child { font-size: 7cqw; line-height: 1; }
+.article-flow .lead-magnet-card.lead-magnet-card .lead-card-qr-placeholder span:first-child {
+  width: 5.4cqw;
+  height: 5.4cqw;
+  border: .36cqw solid currentColor;
+  background: linear-gradient(currentColor .29cqw, transparent .29cqw) center / 100% 1.2cqw,
+              linear-gradient(90deg, currentColor .29cqw, transparent .29cqw) center / 1.2cqw 100%;
+}
 .article-flow .lead-magnet-card.lead-magnet-card .lead-card-guide { left: 8.59%; top: 84.86%; width: 82.68%; height: 9.38%; display: flex; align-items: center; justify-content: center; border: .2cqw solid #fff9e5 !important; border-radius: 5cqw !important; color: #762208 !important; background: linear-gradient(115deg, #ffebc1, #fffefa 55%, #ffe9bb) !important; font-weight: 850; letter-spacing: .01em; box-shadow: 0 .4cqw .6cqw #dc80202b !important; }
 .article-flow .lead-magnet-card.lead-magnet-card .lead-card-guide-text > span { color: #e32b06 !important; }
 .content-page > footer { position: absolute; left: 96px; right: 96px; bottom: 34px; display: flex; justify-content: space-between; padding-top: 15px; border-top: 2px solid color-mix(in srgb, var(--poster-accent) 24%, transparent); color: color-mix(in srgb, var(--poster-accent) 60%, #8b8178); font-size: 14px; letter-spacing: .08em; }
@@ -875,10 +843,6 @@ select:focus { border-color: var(--brown); box-shadow: 0 0 0 3px var(--focus-rin
 }
 .layout-editor p.auto-data-callout:not(.auto-key-point) + p.auto-data-callout:not(.auto-key-point)::before,
 .article-flow p.auto-data-callout.auto-callout-joined-before::before { display: none; }
-
-@media (max-width: 1120px) {
-  .layout-style-grid { grid-template-columns: 1fr 1fr; }
-}
 
 @media (max-width: 380px) {
   .layout-style-grid { grid-template-columns: 1fr; }

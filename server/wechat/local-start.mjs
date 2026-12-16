@@ -66,7 +66,7 @@ async function main() {
   const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("WECHAT_")));
   log("正在启动折页同步助手，网页将直接连接这台电脑。");
   service = spawn(process.execPath, ["--env-file", configPath, resolve(serviceDir, "start.mjs")], {
-    cwd: resolve(serviceDir, "../.."), env: { ...cleanEnv, WECHAT_HOST: "127.0.0.1", WECHAT_PORT: "8788" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+    cwd: resolve(serviceDir, "../.."), env: { ...cleanEnv, WECHAT_PORT: "8788" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
     // Give Windows children their own hidden console, so Ctrl+C reaches the
     // supervisor's busy check. Parent loss still shuts the child down via IPC.
     detached: process.platform === "win32", windowsHide: true,

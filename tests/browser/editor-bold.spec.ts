@@ -60,20 +60,28 @@ test("mixed selections and normal overrides toggle consistently with the keyboar
   await importRichArticle(page, '<h1>混合加粗验证</h1><p><strong>粗体甲<span style="font-weight:normal">普通乙</span></strong><span style="font-weight:400">普通丙</span></p>', "混合加粗验证粗体甲普通乙普通丙");
   const editor = mainEditor(page), toolbar = mainEditorPanel(page), texts = ["粗体甲", "普通乙", "普通丙"];
   const button = toolbar.locator('button[data-tooltip^="粗体"]');
+  async function expectWeights(expected: "bold" | "normal") {
+    const actual = await weights(editor, texts);
+    for (const text of texts) {
+      const weight = expect(actual[text], `Expected ${expected} weight for "${text}"`);
+      if (expected === "bold") weight.toBeGreaterThanOrEqual(600);
+      else weight.toBeLessThan(500);
+    }
+  }
   expect((await weights(editor, texts))["普通乙"]).toBeLessThan(500);
   await select(editor);
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await editor.press("ControlOrMeta+B");
   await expect(button).toHaveAttribute("aria-pressed", "true");
-  expect(Object.values(await weights(editor, texts)).every((weight) => weight >= 600)).toBe(true);
+  await expectWeights("bold");
   await button.click();
-  expect(Object.values(await weights(editor, texts)).every((weight) => weight < 500)).toBe(true);
+  await expectWeights("normal");
   await toolbar.locator('button[data-tooltip^="撤销上一步"]').click();
-  expect(Object.values(await weights(editor, texts)).every((weight) => weight >= 600)).toBe(true);
+  await expectWeights("bold");
   await toolbar.locator('button[data-tooltip^="清除选中文字"]').click();
-  expect(Object.values(await weights(editor, texts)).every((weight) => weight < 500)).toBe(true);
+  await expectWeights("normal");
   await toolbar.locator('button[data-tooltip^="撤销上一步"]').click();
-  expect(Object.values(await weights(editor, texts)).every((weight) => weight >= 600)).toBe(true);
+  await expectWeights("bold");
   await expectCompletePreview(page, texts.join(""));
 });
 

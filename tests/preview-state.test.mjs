@@ -42,10 +42,6 @@ test("preview updates retain the current page, clear failed results, and prevent
   const { createRoot } = nativeRequire("react-dom/client");
   const { act } = React;
 
-  Object.defineProperty(document, "fonts", {
-    configurable: true,
-    value: { load: async () => [], check: () => true, ready: Promise.resolve() },
-  });
   const scrollTargets = [];
   dom.window.HTMLElement.prototype.scrollIntoView = function () { scrollTargets.push(this); };
   window.localStorage.setItem("zhepage-guide-seen-v1", "1");
@@ -68,11 +64,17 @@ test("preview updates retain the current page, clear failed results, and prevent
     // eslint-disable-next-line react/prop-types -- The stub receives the real editor's typed props.
     return React.createElement("div", { "data-test-editor": true }, props.html);
   }
+  const fontsReady = Promise.withResolvers();
+  const firstEmbed = Promise.withResolvers();
+  const fontModule = {
+    POSTER_FAMILIES: loadDomModule("lib/export/posterFonts.ts").POSTER_FAMILIES,
+    loadPosterFonts: context.mock.fn(() => fontsReady.promise),
+    embedPosterFonts: context.mock.fn(() => firstEmbed.promise),
+  };
   const imageModule = {
-    getFontEmbedCSS: async () => "",
-    toBlob: () => holdImage
+    toBlob: context.mock.fn(() => holdImage
       ? new Promise((resolve) => { resolveImage = resolve; })
-      : Promise.resolve(new Blob(["image"])),
+      : Promise.resolve(new Blob(["image"]))),
   };
   class JSZip {
     file() {}
@@ -83,14 +85,18 @@ test("preview updates retain the current page, clear failed results, and prevent
     }
   }
   const require = (specifier) => {
+    if (specifier === "../lib/export/posterFonts") return fontModule;
     if (specifier === "./components/UnifiedColorPopover") return { __esModule: true, default: () => null };
     if (specifier === "./components/PosterCover") return loadDomModule("app/components/PosterCover.tsx");
     if (specifier === "./components/ZhepageEditor") return { __esModule: true, default: Editor };
     if (specifier === "./hooks/usePosterExport") {
       const hookPath = resolve(dirname(pagePath), "hooks/usePosterExport.ts");
-      return loadUiModule(hookPath, (dependency) => dependency.startsWith("../../lib/")
-        ? loadDomModule(`${resolve(dirname(hookPath), dependency)}.ts`)
-        : require(dependency));
+      return loadUiModule(hookPath, (dependency) => {
+        if (dependency === "../../lib/export/posterFonts") return fontModule;
+        return dependency.startsWith("../../lib/")
+          ? loadDomModule(`${resolve(dirname(hookPath), dependency)}.ts`)
+          : require(dependency);
+      });
     }
     if (specifier === "../lib/pagination/paginateArticle") return {
       paginateArticle: (html) => {
@@ -138,7 +144,14 @@ test("preview updates retain the current page, clear failed results, and prevent
 
   try {
     await act(async () => { root.render(React.createElement(loaded.exports.default)); });
-    await waitFor(() => editorProps && !bulkExport().disabled, "initial pagination and the editor become ready");
+    await waitFor(() => editorProps && fontModule.loadPosterFonts.mock.callCount(), "editing is available while fonts load");
+    await changeArticle("<p>字体加载时也可以编辑。</p>");
+    assert.match(document.querySelector("[data-test-editor]").textContent, /字体加载时也可以编辑/);
+    assert.equal(bulkExport().disabled, true);
+    assert.equal(document.querySelectorAll(".content-page").length, 0);
+    await act(async () => { fontsReady.resolve(); });
+    await waitFor(() => !bulkExport().disabled, "initial pagination finishes with poster fonts");
+    assert.match(document.querySelector(".content-page").textContent, /字体加载时也可以编辑/);
     assert.match(bulkExport().textContent, /批量导出 7 张/);
     assert.equal(document.querySelectorAll(".content-page").length, 4);
 
@@ -194,6 +207,15 @@ test("preview updates retain the current page, clear failed results, and prevent
     await waitFor(() => !bulkExport().disabled, "retry restores the preview and export");
     assert.match(document.querySelector(".content-page").textContent, /最新编辑正文/);
     assert.match(document.querySelector(".status-pill").textContent, /排版已恢复/);
+
+    await click(document.querySelector(".content-page .page-export"));
+    await waitFor(() => fontModule.embedPosterFonts.mock.callCount(), "export begins embedding fonts");
+    await changeArticle("<p>嵌入字体时又修改正文。</p>");
+    await act(async () => { firstEmbed.resolve("embedded-poster-fonts"); });
+    assert.equal(imageModule.toBlob.mock.callCount(), 0, "stale font preparation must not start image conversion");
+    assert.equal(downloads, 0);
+    assert.match(document.querySelector(".status-pill").textContent, /已停止本次导出/);
+    await waitFor(() => !bulkExport().disabled, "editing during font embedding finishes paginating");
 
     holdImage = true;
     await click(document.querySelector(".content-page .page-export"));

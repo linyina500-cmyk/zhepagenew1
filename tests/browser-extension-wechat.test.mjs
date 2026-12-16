@@ -12,7 +12,7 @@ const deferred = () => Promise.withResolvers();
 function memoryStore() {
   const map = new Map(), watchers = new Set();
   return { map, get: async (key) => structuredClone(map.get(key)), set: async (key, value) => { map.set(key, structuredClone(value)); for (const notify of watchers) notify(key, value); },
-    async delete(key) { map.delete(key); }, async list(prefix) { return [...map.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: structuredClone(value) })); },
+    async list(prefix) { return [...map.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: structuredClone(value) })); },
     async terminal(id) {
       const ready = deferred();
       const observe = (key, value) => { if (key === jobKey(id) && !["uploading", "creating"].includes(value?.status)) ready.resolve(structuredClone(value)); };
@@ -45,7 +45,10 @@ async function fixture(options = {}) {
 }
 
 async function waitIdle(handle) {
-  for (let turn = 0; turn < 30; turn++) if (!(await handle({ path: "/api/wechat/connection" })).body.busy) return;
+  for (let turn = 0; turn < 30; turn++) {
+    if (!handle.busy()) return;
+    await Promise.resolve();
+  }
   assert.fail("Draft operation did not release its account lock");
 }
 
@@ -61,7 +64,7 @@ test("extension draft commits its reservation, uploads in order, and returns the
   const submitted = await f.handle({ path: `${base}/jobs`, method: "POST", body: submission(id) });
   assert.equal(submitted.status, 202); assert.equal(submitted.body.job.status, "uploading");
   await started.promise;
-  assert.equal((await f.handle({ path: "/api/wechat/connection" })).body.busy, true);
+  assert.equal(f.handle.busy(), true);
   release.resolve(); await f.store.terminal(id);
   const result = await f.handle({ path: `${base}/jobs/${id}` });
   assert.equal(result.body.job.status, "saved"); assert.equal(result.body.job.uploadedCount, 2);
@@ -291,8 +294,8 @@ test("missing records get a durable tombstone; failed storage never acknowledges
   f.store.set = set;
   assert.equal((await f.handle(request)).status, 200);
   const restarted = await fixture({ store: f.store });
-  assert.equal((await restarted.handle(request)).status, 200);
   assert.equal((await restarted.handle({ path: `${base}/jobs/${id}` })).status, 410);
+  assert.equal((await restarted.handle(request)).status, 200);
   assert.equal((await restarted.handle({ path: `${base}/jobs`, method: "POST", body: submission(id) })).status, 410);
   assert.deepEqual(restarted.calls, ["connect"]);
 });

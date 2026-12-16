@@ -118,6 +118,22 @@ test("wrong connection tokens and device binding reject before touching account 
   assert.equal(connected.status, 200); assert.deepEqual(f.clients[0].calls, ["connect"]);
 });
 
+test("a reconnect counts once while the 30th account reserves the last slot", async () => {
+  const accounts = createAccountRegistry({ dataDir: ".", syncToken: token, apiFactory: () => ({ async checkConnection() {} }) });
+  const connect = (index) => accounts.connect({ ...first, deviceId: accounts.deviceId, appId: `wx${String(index).padStart(16, "0")}` });
+  for (let i = 1; i <= 29; i++) await connect(i);
+
+  // Start all checks before the first awaited connection can finish.
+  await Promise.all([
+    connect(1),
+    assert.rejects(connect(1), { status: 409 }),
+    connect(30),
+    assert.rejects(connect(31), { status: 409 }),
+  ]);
+  assert.equal(accounts.list().length, 30);
+  assert.equal(accounts.busy(), false);
+});
+
 test("disconnect is idempotent after a RAM-only registry restart and preserves durable jobs", async (t) => {
   const f = await fixture(t), account = await f.connect(), input = await readSubmission(form(account.id));
   await f.accounts.get(account.id).jobs.submit(input); await f.accounts.idle();

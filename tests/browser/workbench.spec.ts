@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { articleBody, articleTitle, compactText, makePng, originalArticle, originalArticleHtml, shortArticleHtml, shortBody, shortTitle } from "./fixtures";
-import { expectCompletePreview, expectFullEditorSelection, expectPreviewImage, expectPreviewReady, importRichArticle, mainEditor, mainEditorPanel, openRichTextImport, openWorkbench, pasteHtml, pasteHtmlAtSelection, pasteImage, uploadImage } from "./helpers";
+import { expectCompletePreview, expectFullEditorSelection, expectPreviewImage, importRichArticle, mainEditor, mainEditorPanel, openRichTextImport, openWorkbench, pasteHtml, pasteHtmlAtSelection, pasteImage, uploadImage } from "./helpers";
 
 const uncaughtErrors = new WeakMap<Page, string[]>();
 
@@ -22,17 +22,40 @@ test.afterEach(async ({ page }, testInfo) => {
   expect(errors, "The browser must not report uncaught application errors").toEqual([]);
 });
 
+async function expectArticleBlankLines(roots: Locator) {
+  // Join page fragments before comparing the text between authored blank lines.
+  const blocks = roots.locator(":scope > :not(.first-page-lede, .risk-note)");
+  const sections = await blocks.evaluateAll((nodes) => {
+    const parts = [""];
+    for (const node of nodes) {
+      if (node.classList.contains("manual-empty-line")) parts.push("");
+      else parts[parts.length - 1] += node.textContent;
+    }
+    return parts;
+  });
+  expect(sections.map(compactText)).toEqual(articleBody.split("\u00a0").map(compactText));
+}
+
 test("the regression article and its five NBSP paragraphs survive rich-text import and both previews", async ({ page }) => {
+  const editor = mainEditor(page);
+  const headings = editor.locator("h3.auto-inferred-heading");
+  const preview = page.locator(".poster-grid .article-flow");
   await importRichArticle(page, originalArticleHtml, originalArticle);
   await expect(page.getByLabel("醒目标题", { exact: true })).toHaveValue(articleTitle);
   await expectCompletePreview(page, articleBody);
+  await expectArticleBlankLines(editor);
+  await expectArticleBlankLines(preview);
+  await expect(headings).toHaveCount(0);
 
   await page.getByRole("button", { name: /一键自动排版/ }).click();
+  await expect(headings).toHaveCount(7);
+  await expectArticleBlankLines(editor);
   await expectCompletePreview(page, articleBody);
-  await expect(page.locator(".poster-grid .article-flow .auto-inferred-heading")).toHaveCount(7);
+  await expect(preview.locator(".auto-inferred-heading")).toHaveCount(7);
   for (const name of ["基础样式", "美化后"]) {
     await page.getByRole("button", { name, exact: true }).click();
     await expectCompletePreview(page, articleBody);
+    await expectArticleBlankLines(preview);
   }
 });
 
@@ -163,5 +186,4 @@ test("editing then reloading restores the article, image, title, and selected fo
   await expect(mainEditor(page).locator("img")).toHaveCount(1);
   await expectPreviewImage(page, `data:image/png;base64,${png.toString("base64")}`);
   await expectCompletePreview(page, shortBody + addition);
-  await expectPreviewReady(page);
 });

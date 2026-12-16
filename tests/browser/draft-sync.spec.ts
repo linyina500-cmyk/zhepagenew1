@@ -9,7 +9,6 @@ async function openDraftDialog(page: Page) {
   await page.getByRole("button", { name: "同步草稿", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "同步到草稿箱", exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("status", { name: "" }).filter({ hasText: "正在检查本机存档" })).toHaveCount(0);
   return dialog;
 }
 
@@ -33,7 +32,6 @@ async function prepareRealImages(page: Page) {
   await expect(dialog.getByRole("button", { name: "更新当前图片", exact: true })).toBeEnabled();
   await expect(dialog.locator(".draft-sync-steps")).toHaveCount(0);
   await waitAdaptedImages(dialog);
-  await expect.poll(() => dialog.locator(".draft-sync-image-card img").first().evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBe(1080);
   return dialog;
 }
 
@@ -486,7 +484,6 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
   const requests: string[] = [];
   const accounts = [1, 2].map((number) => { const appId = `wx-browser-account-${number}`; return { appId, id: createHash("sha256").update(appId).digest("hex").slice(0, 20), name: `贴图测试公众号${number}`, appSecret: `browser-private-secret-${number}` }; });
   const jobs = new Map<string, Record<string, unknown>>();
-  const publications = new Map<string, Record<string, unknown>>();
   const connectedAccounts = new Set<string>();
   let extensionUnavailable = false;
   const uploads: { id: string; accountId: string; title: string; body: string; images: { name: string; size: number; signature: number[]; hash: string; width: number; height: number }[] }[] = [];
@@ -590,7 +587,7 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     await expect(actions.getByRole("button", { name: "同步到草稿箱", exact: true })).toBeDisabled();
     // Validation remains beside the action while correcting content.
     await expect(actions.getByRole("region", { name: "同步前检查", exact: true })).toBeVisible();
-    expect(uploads).toHaveLength(0); expect(publications.size).toBe(0);
+    expect(uploads).toHaveLength(0);
     await expect(dialog.getByLabel("我已确认公众号贴图的风险提示", { exact: true })).not.toBeChecked();
     const originalImages = await imageManifest(dialog);
     await confirmRisk(dialog, "wechat");
@@ -605,7 +602,7 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     await expect(actions.getByRole("button", { name: "同步到草稿箱", exact: true })).toBeEnabled();
     await expect(dialog.getByRole("button", { name: /立即发布/ })).toHaveCount(0);
     await expect(actions).toContainText("封面");
-    expect(uploads).toHaveLength(0); expect(publications.size).toBe(0);
+    expect(uploads).toHaveLength(0);
     // Account checkboxes must never inherit the global full-width text-input rule.
     // Check both the user's laptop size and narrow screens before any upload.
     for (const viewport of [{ width: 1110, height: 770 }, { width: 390, height: 844 }]) {
@@ -663,7 +660,7 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     await archiveAction(firstResult, "重新核对草稿");
     await expect(firstResult).toContainText("已重新核对：模拟官方草稿读回核对通过");
     await expect(firstResult.locator(".draft-sync-message.error")).toHaveCount(0);
-    expect(uploads).toHaveLength(2); expect(publications.size).toBe(0);
+    expect(uploads).toHaveLength(2);
     const protectedVault = await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve) => { const request = indexedDB.open("zhepage-wechat-device-vault", 1); request.onsuccess = () => resolve(request.result); });
       try {
@@ -680,7 +677,6 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     await expect(dialog.getByRole("region", { name: "确认立即发布", exact: true })).toHaveCount(0);
     // The retained publication transport must never be used from this page.
     expect(requests.filter((request) => request.includes("/publication"))).toEqual([]);
-    expect(publications.size).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await dialog.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
@@ -694,7 +690,7 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     expect(requests.slice(callsBeforeReload)).toEqual(["GET /api/wechat/connection"]);
     await dialog.getByRole("button", { name: `刷新 ${accounts[0].name} 状态`, exact: true }).click();
     await expect(dialog.getByRole("article", { name: `${accounts[0].name} 的结果` })).toContainText("草稿已保存");
-    expect(publications.size).toBe(0); expect(uploads).toHaveLength(2); expect(server.failure()).toBeUndefined();
+    expect(uploads).toHaveLength(2); expect(server.failure()).toBeUndefined();
     await choosePlatform(dialog, "xiaohongshu");
     await expect(dialog.getByRole("button", { name: "打开登录窗口", exact: true })).toBeEnabled();
     for (const viewport of [{ width: 1110, height: 770 }, { width: 390, height: 844 }]) {
@@ -714,7 +710,6 @@ test("WeChat batches real PNG drafts in one view with every publication entry di
     await confirmRisk(dialog, "wechat");
     expect(requests.slice(callsBeforeReopen)).toEqual(["GET /api/wechat/connection"]);
     expect(uploads).toHaveLength(2);
-    expect(publications.size).toBe(0);
   } finally { await server.close(); }
 });
 

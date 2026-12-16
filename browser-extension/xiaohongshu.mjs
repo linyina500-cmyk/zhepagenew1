@@ -46,7 +46,7 @@ const publicJob = (record) => ({ id: record.id, accountId: record.accountId, acc
 // One service worker owns the serialized submission queue. Browser restart or
 // MV3 suspension never resumes a mutation from storage. Its last durable intent
 // becomes an explicit uncertainty that must be checked before a new task.
-export function createXhsHandler({ store, driver = createXhsBrowser({ store }) }) {
+export function createXhsHandler({ store, driver = createXhsBrowser() }) {
   if (!store || ["get", "set", "list"].some((key) => typeof store[key] !== "function")) throw new TypeError("扩展存储不可用");
   let active = null, queue = Promise.resolve(), initialization;
   const write = async (record) => { record.updatedAt = new Date().toISOString(); await store.set(`${PREFIX}${record.id}`, record); };
@@ -60,7 +60,7 @@ export function createXhsHandler({ store, driver = createXhsBrowser({ store }) }
     return initialization;
   }
   const exclusive = (operation) => {
-    const task = queue.catch(() => {}).then(async () => { await initialize(); return operation(); });
+    const task = queue.catch(() => {}).then(operation);
     queue = task; return task;
   };
   const get = async (id) => {

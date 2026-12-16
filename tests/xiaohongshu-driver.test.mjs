@@ -219,7 +219,7 @@ test("a native draft handler exception never calls publish or a replacement hand
 });
 
 async function browserFixture(t, { saveError = false, nativeSaveResult = "invoked", reverseReadback = false, reverseUpload = false, fingerprintResult, uploadDelay = false,
-  initialDrafts = [], imageDraftCount, otherDraftCount = 4, autoOpenDrawer = true, onSave, onEdit, onDraftRead,
+  initialDrafts = [], imageDraftCount, autoOpenDrawer = true, onSave, onEdit, onDraftRead,
   accountError, accountCloseError = false, focusError = false, accountRedirect, loginRedirect, loginVisible = true,
   onNavigate, onVisibleRead, onAccountNavigate, onAccountRead, timeoutMs = 300 } = {}) {
   const profileDir = await mkdtemp(join(tmpdir(), "zhepage-xhs-driver-"));
@@ -236,14 +236,11 @@ async function browserFixture(t, { saveError = false, nativeSaveResult = "invoke
       if (kind === "card" || kind === "edit") return drawerOpen ? state.drafts.filter((draft) => draft.id === id).length : 0;
       return 1;
     },
-    async isEnabled() { return true; },
     async innerText() {
-      if (kind === "tab") {
-        await onDraftRead?.({ readCount: ++draftReads, ...control });
-        const count = imageDraftCount ?? state.drafts.length;
-        calls.push(["draft-count", count]); return `图文笔记（${count}）`;
-      }
-      assert.equal(kind, "drafts"); return `草稿箱(${state.drafts.length + otherDraftCount})`;
+      assert.equal(kind, "tab");
+      await onDraftRead?.({ readCount: ++draftReads, ...control });
+      const count = imageDraftCount ?? state.drafts.length;
+      calls.push(["draft-count", count]); return `图文笔记（${count}）`;
     },
     async fill(value) { calls.push(["fill", kind, value]); state[kind] = value; },
     async setInputFiles(path) {
@@ -827,7 +824,7 @@ test("upload waits for a missing image to appear, decode and become ready before
 });
 
 test("draft discovery uses the image tab count and a new native ID even when an old title matches", async (t) => {
-  const f = await browserFixture(t, { initialDrafts: [{ id: "old", text: "标题" }], otherDraftCount: 7 });
+  const f = await browserFixture(t, { initialDrafts: [{ id: "old", text: "标题" }] });
   const { account } = await f.driver.checkConnection();
   const prepared = await f.driver.prepare({ jobId: "job", account, title: "标题", body: "正文", images: [{ path: "/a.png" }], onProgress: async () => {} });
   assert.deepEqual(prepared.beforeIds, ["old"]);
@@ -986,15 +983,17 @@ test("readback from another empty creator page returns through the bounded edito
 });
 
 test("editor navigation errors are bounded and do not leak platform errors or upload files", async (t) => {
-  const f = await browserFixture(t, { timeoutMs: 60_000, onNavigate: ({ target, options }) => {
+  const f = await browserFixture(t, { timeoutMs: 60_000, onNavigate: ({ target }) => {
     if (target !== EDITOR_URL) return;
-    assert.deepEqual(options, { waitUntil: "domcontentloaded", timeout: 30_000 });
     throw new Error("private platform URL and browser error");
   } });
   const { account } = await f.driver.checkConnection();
   await assert.rejects(f.driver.prepare({ jobId: "job", account, title: "标题", body: "正文", images: [{ path: "/a.png" }], onProgress: async () => {} }), (error) => {
     assert.ok(error instanceof XhsDriverError); assert.doesNotMatch(error.message, /private|platform URL/); return true;
   });
+  assert.deepEqual(f.calls.filter(([kind, target]) => kind === "goto" && target === EDITOR_URL), [
+    ["goto", EDITOR_URL, { waitUntil: "domcontentloaded", timeout: 30_000 }],
+  ]);
   assert.equal(f.calls.filter(([kind]) => kind === "file" || kind === "save").length, 0);
 });
 

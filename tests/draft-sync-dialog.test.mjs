@@ -58,7 +58,8 @@ async function fixture(t, options = {}) {
   const container = document.createElement("div"), opener = document.createElement("button"); document.body.append(opener, container);
   const root = createRoot(container);
   const props = {
-    open: true, openerRef: { current: opener }, title: "用户完整文章", sourceFormat: "xiaohongshu", canCollect: true,
+    open: true, openerRef: { current: opener }, title: "用户完整文章", sourceFormat: "xiaohongshu",
+    canCollect: options.canCollect ?? true, previewError: options.previewError,
     collectAssets: async () => { collectCalls++; if (collectError) throw collectError; const images = options.images ?? Array.from({ length: 3 }, (_, i) => ({ id: crypto.randomUUID(), name: `第${i + 1}页.png`, width: 1080, height: 1440, blob: new Blob([`full page ${batches.length}:${i}`], { type: "image/png" }) })); if (options.risk) images.at(-1).riskTemplate = { svg: "<svg/>" }; batches.push(images); return images; },
     ...(options.risk ? { riskNote: { enabled: true, title: "提示", text: "投资有风险" } } : {}),
     onClose: () => { closed++; root.render(null); }, onReturnToEditor: () => root.render(null),
@@ -293,16 +294,36 @@ test("updating the current images preserves both platform captions and runs only
 });
 
 
+test("a blocked preview shows the editor error instead of waiting and prepares once after recovery", async (t) => {
+  const previewError = "海报字体加载失败，请刷新页面后重试。";
+  const f = await fixture(t, { canCollect: false, previewError });
+  assert.equal(f.container.querySelector('[role="alert"]').textContent, previewError);
+  assert.doesNotMatch(f.container.textContent, /正在准备当前|图片尚未准备好|排版完成后会自动准备/);
+  assert.equal(f.container.querySelector(".draft-sync-content-toolbar button").disabled, true);
+  assert.equal(f.collectCalls, 0);
+
+  await f.reopen({ previewError: undefined });
+  assert.equal(f.container.querySelector('[role="alert"]'), null);
+  assert.match(f.container.textContent, /排版完成后会自动准备/);
+  assert.equal(f.collectCalls, 0);
+  await f.reopen({ canCollect: true });
+  assert.equal(f.collectCalls, 1);
+  assert.equal(f.panel.contentReady, true);
+});
+
 test("restoring an archive before the editor is ready cannot be overwritten by delayed automatic preparation", async (t) => {
   const f = await fixture(t);
   await f.change("#draft-platform-body", "需要保留的已存配文");
   await f.click("存到本机");
   const archivedId = f.saved.id, archivedImages = f.saved.images;
   await f.click(f.container.querySelector('[aria-label="关闭草稿同步"]'));
-  await f.reopen({ canCollect: false });
+  await f.reopen({ canCollect: false, previewError: "分页失败，请检查正文格式。" });
+  assert.match(f.container.querySelector('[role="alert"]').textContent, /分页失败/);
   assert.equal(f.collectCalls, 1);
   await f.click("继续本机存档");
-  await f.reopen({ canCollect: true });
+  assert.doesNotMatch(f.container.textContent, /分页失败/);
+  assert.equal(f.panel.contentReady, true);
+  await f.reopen({ canCollect: true, previewError: undefined });
   assert.equal(f.collectCalls, 1, "restoring an archive cancels this opening's automatic generation");
   assert.equal(f.panel.draft.id, archivedId);
   assert.deepEqual(f.panel.draft.images.map((image) => image.blob), archivedImages.map((image) => image.blob));

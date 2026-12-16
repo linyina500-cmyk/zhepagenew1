@@ -142,10 +142,10 @@ export function splitTextPreservingDom(
       break;
     }
     const cut = semanticCut(text, start, best, boundarySet);
-    const piece = cloneFragment(start, cut) || cloneFragment(start, best);
+    const piece = cloneFragment(start, cut);
     if (!piece) break;
     pieces.push(piece);
-    start = cut > start ? cut : best;
+    start = cut;
     while (boundaries[startIndex] < start) startIndex += 1;
     limit = pageHeight;
   }

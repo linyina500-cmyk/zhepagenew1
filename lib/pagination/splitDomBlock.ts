@@ -31,9 +31,7 @@ export function splitOversizedBlock(
 
     if (source.tagName === "TABLE" && measure && maxHeight) {
       return {
-        pieces: splitTableToPages(source, parsed, measure, maxHeight, Math.max(1, firstMaxHeight ?? maxHeight), firstPieceFits, wrap).map((piece) => (
-          new DOMParser().parseFromString(`<main>${piece}</main>`, "text/html").querySelector("main")!.firstElementChild!
-        )),
+        pieces: splitTableToPages(source, parsed, measure, maxHeight, Math.max(1, firstMaxHeight ?? maxHeight), firstPieceFits, wrap),
         splitAtPageBoundary: true,
       };
     }

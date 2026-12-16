@@ -108,12 +108,10 @@ export function isRichLayoutGroup(element: Element) {
   const paintedChildren = childSignals.filter((signal) => (
     signal.background || signal.border || signal.gradient || signal.layout || signal.radius || signal.shadow
   )).length;
-  const hasTableComposition = Boolean(element.querySelector("table")) && paragraphs.length <= 1 && children.length >= 2;
+  const hasTableComposition = Boolean(element.querySelector("table")) && paragraphs.length <= 1;
   const hasCallToAction = textLength <= 400 && Boolean(element.querySelector("a,button,img"));
 
-  if (horizontalLayout && children.length >= 2) return true;
-  if ((own.border || own.shadow) && children.length >= 2) return true;
-  if (own.gradient && children.length >= 2) return true;
+  if (horizontalLayout || own.border || own.shadow || own.gradient) return true;
   if (hasTableComposition) return true;
   if (own.background && own.padding && hasCallToAction) return true;
   return own.padding && paintedChildren >= 2;
@@ -224,16 +222,28 @@ export function richTextHtmlLimitMessage(html: string) {
     || (html.length - payloadLength > RICH_TEXT_LIMITS.htmlLength ? message : "");
 }
 
-export function richTextLimitMessage(html: string, root: ParentNode) {
-  const htmlMessage = richTextHtmlLimitMessage(html);
-  if (htmlMessage) return htmlMessage;
+function richTextDomLimitMessage(htmlLength: number, root: ParentNode) {
   const images = imagePayloadStats(root);
   const imageMessage = imageLimitMessage(images);
   if (imageMessage) return imageMessage;
-  if (html.length - images.payloadLength > RICH_TEXT_LIMITS.htmlLength) return "HTML 源码超过 100 万字符，请拆分文章后再导入";
+  if (htmlLength - images.payloadLength > RICH_TEXT_LIMITS.htmlLength) return "HTML 源码超过 100 万字符，请拆分文章后再导入";
   const stats = richTextStats(root);
   if (stats.textLength > RICH_TEXT_LIMITS.textLength) return "正文超过 3 万字，请拆分文章后再导入";
   if (stats.elementCount > RICH_TEXT_LIMITS.elementCount) return "富文本节点超过 2500 个，请简化装饰或拆分文章后再导入";
   if (stats.depth > RICH_TEXT_LIMITS.depth) return "富文本嵌套超过 64 层，请简化装饰或改用纯文本粘贴";
   return "";
+}
+
+/** @internal Check the raw input before parsing and the actual image attributes before cleanup. */
+export function parseRichHtmlWithLimits(html: string) {
+  const sourceLimit = richTextHtmlLimitMessage(html);
+  if (sourceLimit) throw new Error(sourceLimit);
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const inputLimit = richTextDomLimitMessage(html.length, parsed.body);
+  if (inputLimit) throw new Error(inputLimit);
+  return parsed;
+}
+
+export function richTextLimitMessage(html: string, root: ParentNode) {
+  return richTextHtmlLimitMessage(html) || richTextDomLimitMessage(html.length, root);
 }

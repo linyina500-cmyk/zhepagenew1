@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { installDom } from "./helpers/load-dom-module.mjs";
+import { installDom, loadDomModule } from "./helpers/load-dom-module.mjs";
 
 async function mountWorkspace(context, articleHtml) {
   const dom = installDom();
@@ -13,10 +13,6 @@ async function mountWorkspace(context, articleHtml) {
   const previousImage = Object.getOwnPropertyDescriptor(globalThis, "Image");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(globalThis, "Image", { configurable: true, writable: true, value: dom.window.Image });
-  Object.defineProperty(document, "fonts", {
-    configurable: true,
-    value: { load: async () => [], check: () => true, ready: Promise.resolve() },
-  });
   dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   window.localStorage.setItem("zhepage-guide-seen-v1", "1");
   window.localStorage.setItem("zhepage-workspace-v2", JSON.stringify({
@@ -34,8 +30,12 @@ async function mountWorkspace(context, articleHtml) {
   context.mock.method(URL, "createObjectURL", () => "blob:editor-update-boundary-test");
   context.mock.method(URL, "revokeObjectURL", () => {});
   context.mock.method(dom.window.HTMLAnchorElement.prototype, "click", function () { downloads.push(this.download); });
+  const fontModule = {
+    POSTER_FAMILIES: loadDomModule("lib/export/posterFonts.ts").POSTER_FAMILIES,
+    loadPosterFonts: async () => {},
+    embedPosterFonts: async () => "embedded-poster-fonts",
+  };
   const imageModule = {
-    getFontEmbedCSS: async () => "",
     toBlob: async (node) => {
       captures.push(node.textContent);
       return new Blob(["image"]);
@@ -59,6 +59,7 @@ async function mountWorkspace(context, articleHtml) {
       if (specifier === "jszip") return { __esModule: true, default: JSZip };
       if (!specifier.startsWith(".")) return nativeRequire(specifier);
       const base = resolve(dirname(filename), specifier);
+      if (base === resolve(dirname(pagePath), "../lib/export/posterFonts")) return fontModule;
       if (base === resolve(dirname(pagePath), "components/UnifiedColorPopover")) return { __esModule: true, default: () => null };
       if (base === resolve(dirname(pagePath), "../lib/pagination/paginateArticle")) return {
         paginateArticle: (html) => ({ pages: [html], usage: [0.95] }),
@@ -238,7 +239,8 @@ test("late import pagination preserves a newer rejected-paste notice and the nex
   const finishPagination = holdPaginationTimers(context, act);
   await importRichDraft(workspace, "<h1>导入标题</h1><p>导入正文开头。</p><p>导入正文结尾。</p>");
   assert.equal(bulkExport().disabled, true);
-  assert.match(document.querySelector(".status-pill").textContent, /正在计算完整分页/);
+  assert.match(document.querySelector(".status-pill").textContent, /正文已导入/);
+  assert.equal(document.querySelector(".poster-grid").getAttribute("aria-busy"), "true");
   const importedText = editor.state.doc.textContent;
   const paste = (html, text) => {
     const event = new window.Event("paste", { bubbles: true, cancelable: true });

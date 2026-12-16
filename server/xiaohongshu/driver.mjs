@@ -297,7 +297,7 @@ export function createXhsBrowserDriver({ profileDir, chromium, timeoutMs = 60_00
       const drafts = (await evidence()).drafts;
       const fresh = newFor ? drafts.filter((draft) => !newFor.beforeIds.includes(draft.id) && draft.text === newFor.title.trim()) : [];
       if (drafts.length === expectedCount && new Set(drafts.map((draft) => draft.id)).size === expectedCount
-        && (!newFor || fresh.length === 1)) return drafts;
+        && (!newFor || fresh.length === 1)) return newFor ? fresh[0] : drafts;
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     throw new XhsDriverError("草稿箱条目尚未完整读取，不能据此确认新增草稿");
@@ -384,7 +384,7 @@ export function createXhsBrowserDriver({ profileDir, chromium, timeoutMs = 60_00
       preparedJobId = jobId;
       saveAttempted = false;
       const imageKeys = [];
-      const sameKnownImages = (current) => imageKeys.every((key, index) => key === null || current.images[index]?.key === key);
+      const sameKnownImages = (current) => imageKeys.every((key, index) => current.images[index]?.key === key);
       for (let index = 0; index < images.length; index++) {
         state = await evidence();
         if (state.images.length !== index || !sameKnownImages(state)) throw new XhsDriverError("上传过程中图片或顺序发生变化，已停止");
@@ -412,16 +412,14 @@ export function createXhsBrowserDriver({ profileDir, chromium, timeoutMs = 60_00
       if (preparedJobId !== prepared.jobId || saveAttempted) throw new XhsDriverError("本组内容已尝试保存，不能重复保存");
       await requireAccount(prepared.account);
       const state = await waitImages(prepared.images.length);
-      if (state.title !== prepared.title || state.body !== prepared.body || state.images.some((image, index) => prepared.images[index] !== null && image.key !== prepared.images[index])) throw new XhsDriverError("保存前内容发生变化，请人工核对");
+      if (state.title !== prepared.title || state.body !== prepared.body || state.images.some((image, index) => image.key !== prepared.images[index])) throw new XhsDriverError("保存前内容发生变化，请人工核对");
       saveAttempted = true;
       // Exactly one invocation. Even a timeout may mean the platform saved it.
       const save = await page.evaluate(saveNativeDraft);
       if (save === "disabled") throw new XhsDriverError("暂存草稿按钮尚不可用");
       if (save !== "invoked") throw new XhsDriverError("未找到唯一可用的暂存草稿按钮");
-      const drafts = await draftList({ newFor: prepared });
-      const created = drafts.filter((draft) => !prepared.beforeIds.includes(draft.id) && draft.text === prepared.title.trim());
-      if (created.length !== 1) return { message: "已触发暂存，但未确认唯一可回读的草稿编号，请在专用浏览器核对" };
-      return { draftId: created[0].id, draftRef: { kind: "local", id: created[0].id, images: prepared.images } };
+      const { id } = await draftList({ newFor: prepared });
+      return { draftId: id, draftRef: { kind: "local", id, images: prepared.images } };
     },
     async verifyDraft({ draftRef, account, title, body, images }) {
       if (!validDraftRef(draftRef, images.length)) return { verified: false, message: "草稿缺少稳定的图片或条目标识，不能自动确认" };

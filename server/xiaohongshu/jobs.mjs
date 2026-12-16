@@ -212,23 +212,22 @@ export async function createXhsService({ dataDir, driver }) {
   async function run(record) {
     let phase = "prepare";
     try {
-      record.prepared = await driver.prepare({ jobId: record.id, account: { id: record.accountId, name: record.accountName }, title: record.title, body: record.body,
+      const prepared = await driver.prepare({ jobId: record.id, account: { id: record.accountId, name: record.accountName }, title: record.title, body: record.body,
         images: record.images, onProgress: async (count) => {
           if (!Number.isInteger(count) || count < record.uploadedCount || count > record.imageCount) throw new Error("invalid progress");
           record.uploadedCount = count;
           record.message = `已确认上传 ${count} / ${record.imageCount} 张图片，尚未暂存`;
           await write(record);
         } });
-      if (record.uploadedCount !== record.imageCount || !record.prepared || record.prepared.jobId !== record.id
-        || !Array.isArray(record.prepared.images) || record.prepared.images.length !== record.imageCount) throw new Error("incomplete preparation");
+      if (record.uploadedCount !== record.imageCount || !prepared || prepared.jobId !== record.id
+        || !Array.isArray(prepared.images) || prepared.images.length !== record.imageCount) throw new Error("incomplete preparation");
       phase = "save";
       record.status = "creating";
       record.message = "图片与配文已填入，正在暂存草稿";
       await write(record);
-      const result = await driver.saveDraft({ prepared: record.prepared });
+      const result = await driver.saveDraft({ prepared });
       record.draftRef = result?.draftRef;
       if (typeof result?.draftId === "string") record.draftId = result.draftId;
-      record.status = "creating";
       record.message = "暂存操作已结束，正在重新打开草稿核对";
       await write(record);
       phase = "verify";
@@ -282,10 +281,10 @@ export async function createXhsService({ dataDir, driver }) {
       if (active) throw new RequestError("小红书任务仍在处理中，暂时不能结束", 409);
       const record = await read(id);
       if (record.status !== "needs_confirmation") throw new RequestError("只有待核对任务需要人工结束", 409);
-      record.acknowledged = true;
-      record.message = "你已在专用浏览器核对并结束本次任务；平台保存结果仍未由程序确认，原编号不会重复上传或保存";
-      await write(record);
-      return publicJob(record);
+      const acknowledged = { ...record, acknowledged: true,
+        message: "你已在专用浏览器核对并结束本次任务；平台保存结果仍未由程序确认，原编号不会重复上传或保存" };
+      await write(acknowledged);
+      return publicJob(acknowledged);
     }),
     verify: (id) => exclusive(async () => {
       if (active) throw new RequestError("小红书任务仍在处理中", 409);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { installDom, loadDomModule } from "./helpers/load-dom-module.mjs";
@@ -21,7 +22,8 @@ function fixture(t, options = {}) {
       Object.defineProperty(element, "srcdoc", { set(value) {
         content = new JSDOM(value, { url: "http://localhost" }); frames.push({ element, content, html: value });
         const doc = content.window.document;
-        Object.defineProperty(doc, "fonts", { value: { ready: options.fonts || Promise.resolve() } });
+        const faces = (options.families || []).map(family => ({ family }));
+        Object.defineProperty(doc, "fonts", { value: Object.assign(faces, { ready: options.fonts || Promise.resolve() }) });
         content.window.HTMLImageElement.prototype.decode = async () => {};
         const height = () => options.overflow ? 2000 : 300;
         content.window.HTMLElement.prototype.getBoundingClientRect = function () {
@@ -30,7 +32,7 @@ function fixture(t, options = {}) {
         };
         Object.defineProperty(content.window.HTMLElement.prototype, "scrollHeight", { get: height });
         Object.defineProperty(content.window.HTMLElement.prototype, "scrollWidth", { get: () => 888 });
-        if (!options.pendingFrame) queueMicrotask(() => element.onload?.());
+        queueMicrotask(() => element.onload?.());
       } });
     }
     return element;
@@ -89,6 +91,15 @@ test("oversized risk is rejected before image decoding or PNG output without cli
   assert.deepEqual(f.captures, []); assert.deepEqual(f.canvases, []); assert.equal(document.querySelectorAll("iframe").length, 0);
   await assert.rejects(renderRiskPage({ ...note, text: " " }, source()), /请填写/);
   await assert.rejects(renderRiskPage({ ...note, text: "字".repeat(6001) }, source()), /最多 6000/);
+});
+
+test("platform edits cannot silently render uncommon characters with the original subset", async t => {
+  const f = fixture(t, { families: ['"Zhepage Han Serif Core"'] });
+  await assert.rejects(renderRiskPage({ ...note, text: "龘" }, source()), /末页字体不含/);
+  assert.equal(f.captures.length, 0);
+  assert.equal(document.querySelectorAll("iframe").length, 0);
+  await renderRiskPage({ ...note, text: "内容仅供参考。\n请独立判断。" }, source());
+  assert.equal(f.captures.length, 1);
 });
 
 test("unsafe templates are rejected while detached before any frame or image is created", async (t) => {
@@ -150,6 +161,24 @@ test("measurement without layout and failed PNG encoding cannot become a success
   assert.throws(() => assertRiskFits(node), /排版尚未准备好/);
   await assert.rejects(renderRiskPage(note, source()), /末页图片生成失败/);
   assert.equal(f.canvases[0].canvas.width, 0);
+});
+
+test("font preparation times out at 20 seconds and releases the frame and abort listener", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { fonts: new Promise(() => {}) });
+  const { signal } = new AbortController();
+  const rejected = assert.rejects(renderRiskPage(note, source(), signal), /末页字体准备超时/);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(19_999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.frames[0].element.isConnected, true);
+  assert.equal(getEventListeners(signal, "abort").length, 1);
+  t.mock.timers.tick(1);
+  await rejected;
+  assert.equal(f.frames[0].element.isConnected, false);
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  assert.equal(f.captures.length, 0);
+  assert.equal(f.canvases.length, 0);
 });
 
 test("PNG encoding timeout rejects and disposes the frame and canvas", async (t) => {

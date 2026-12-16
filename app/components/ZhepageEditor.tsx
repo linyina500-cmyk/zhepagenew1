@@ -302,7 +302,8 @@ export default function ZhepageEditor({ html, revision, accentColor, highlightCo
   }
 
   const editor = useEditor({
-    immediatelyRender: false,
+    // Both editor mounts happen on the client, after restoration or a click.
+    immediatelyRender: true,
     extensions: [
       EditorStarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false, code: false, codeBlock: false }),
       createContentLimitExtension(onNotice),
@@ -338,13 +339,11 @@ export default function ZhepageEditor({ html, revision, accentColor, highlightCo
       heading2: currentEditor?.isActive("heading", { level: 2 }) || false,
       heading3: currentEditor?.isActive("heading", { level: 3 }) || false,
       blockquote: currentEditor?.isActive("blockquote") || false,
-      highlight: currentEditor?.isActive("highlight") || false,
       textColor: currentEditor?.getAttributes("textStyle").color || "",
       highlightColor: currentEditor?.getAttributes("highlight").color || "",
       highlightStyle: currentEditor?.getAttributes("highlight").styleType || "",
       bulletList: currentEditor?.isActive("bulletList") || false,
       orderedList: currentEditor?.isActive("orderedList") || false,
-      left: currentEditor?.isActive({ textAlign: "left" }) || false,
       center: currentEditor?.isActive({ textAlign: "center" }) || false,
       right: currentEditor?.isActive({ textAlign: "right" }) || false,
       canUndo: currentEditor?.can().undo() || false,
@@ -408,7 +407,7 @@ export default function ZhepageEditor({ html, revision, accentColor, highlightCo
   function insertBlankLine(position: "before" | "after") {
     const currentEditor = editor!;
     const { selection, schema, doc } = currentEditor.state;
-    const rememberedImage = doc.nodeAt(selectedImagePosition.current);
+    const rememberedImage = selectedImagePosition.current >= 0 ? doc.nodeAt(selectedImagePosition.current) : null;
     const imagePosition = rememberedImage?.type.name === "image" ? selectedImagePosition.current : -1;
     const boundary = imagePosition >= 0
       ? position === "before" ? imagePosition : imagePosition + rememberedImage!.nodeSize

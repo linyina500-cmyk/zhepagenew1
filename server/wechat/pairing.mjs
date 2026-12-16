@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
-import { LOCAL_APP_ORIGIN, localAccess } from "./local-access.mjs";
+import { localAccess } from "./local-access.mjs";
 
-export const PAIRING_APP_ORIGIN = LOCAL_APP_ORIGIN;
 export const PAIRING_PORT = 8789;
 
 // Pairing is requested explicitly from the trusted HTTPS app. Both the Origin
@@ -46,13 +45,13 @@ export function closeLocalServers(...servers) {
 
 // Readiness is atomic: a failure on either port closes both listeners before
 // reporting failure, so the launcher never claims a partial service is ready.
-export async function listenLocalServers({ server, pairingServer, port, host = "127.0.0.1", pairingPort = PAIRING_PORT }) {
-  const listen = (target, targetPort, targetHost) => new Promise((resolve, reject) => {
+export async function listenLocalServers({ server, pairingServer, port, pairingPort = PAIRING_PORT }) {
+  const listen = (target, targetPort) => new Promise((resolve, reject) => {
     const failed = (error) => { target.off("listening", ready); reject(error); };
     const ready = () => { target.off("error", failed); resolve(); };
-    target.once("error", failed); target.once("listening", ready); target.listen(targetPort, targetHost);
+    target.once("error", failed); target.once("listening", ready); target.listen(targetPort, "127.0.0.1");
   });
-  const result = await Promise.allSettled([listen(server, port, host), listen(pairingServer, pairingPort, "127.0.0.1")]);
+  const result = await Promise.allSettled([listen(server, port), listen(pairingServer, pairingPort)]);
   const failure = result.find((item) => item.status === "rejected");
   if (failure) { await closeLocalServers(server, pairingServer); throw failure.reason; }
 }

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { withTimeout } from "../../lib/async/withTimeout";
 import type { DraftImage } from "../../lib/draftSync/types";
 import { prepareEditableRiskSnapshot, riskTemplateFromDataUrl } from "../../lib/draftSync/riskPage";
+import { embedPosterFonts } from "../../lib/export/posterFonts";
 import { preparePosterSnapshot } from "../../lib/export/preparePosterSnapshot";
 import { usedFontFamilies } from "../../lib/export/usedFontFamilies";
 
@@ -19,8 +20,6 @@ type PosterExportOptions = {
   formatKey: string;
   title: string;
   paperColor: string;
-  fontKey: string;
-  waitForFonts: () => Promise<void>;
   setShowAllPreviewPages: (show: boolean) => void;
   onNotice: (notice: ExportNotice) => void;
 };
@@ -68,18 +67,13 @@ function assertExportSemantics(node: HTMLElement, expectedHtml: string) {
 
 export function usePosterExport({
   exportVersionRef, pageRefs, contentPages, pageOffset, totalPages,
-  format, formatKey, title, paperColor, fontKey, waitForFonts,
+  format, formatKey, title, paperColor,
   setShowAllPreviewPages, onNotice: setNotice,
 }: PosterExportOptions) {
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
   const htmlToImageModuleRef = useRef<Promise<typeof import("html-to-image")> | null>(null);
   const jsZipModuleRef = useRef<Promise<{ default: typeof import("jszip") }> | null>(null);
-  const fontEmbedCssRef = useRef<{ key: string; promise: Promise<string> } | null>(null);
-
-  useEffect(() => {
-    fontEmbedCssRef.current = null;
-  }, [fontKey]);
 
   function beginExport() {
     if (exportingRef.current) return false;
@@ -103,26 +97,6 @@ export function usePosterExport({
     }
   }
 
-  async function getPosterFontEmbedCss(node: HTMLElement, imageModule: typeof import("html-to-image")) {
-    const key = JSON.stringify([fontKey, usedFontFamilies(node)]);
-    if (fontEmbedCssRef.current?.key !== key) {
-      fontEmbedCssRef.current = {
-        key,
-        promise: imageModule.getFontEmbedCSS(node, {
-          cacheBust: false,
-          preferredFontFormat: "woff2",
-          fetchRequestInit: { cache: "force-cache" },
-        }),
-      };
-    }
-    try {
-      return await withTimeout(fontEmbedCssRef.current.promise, 90000, "导出字体准备超时，请刷新页面后重试");
-    } catch (error) {
-      fontEmbedCssRef.current = null;
-      throw error;
-    }
-  }
-
   function requireCurrentExport(expected?: ExportVersion) {
     const current = exportVersionRef.current;
     if (expected && current !== expected) throw new Error("内容或样式已更新，已停止本次导出。请等待排版完成后重新导出");
@@ -131,8 +105,6 @@ export function usePosterExport({
   }
 
   async function renderPage(index: number, version: ExportVersion, editableRisk = false) {
-    requireCurrentExport(version);
-    await withTimeout(waitForFonts(), 20000, "字体加载超时，请刷新页面后重试");
     requireCurrentExport(version);
     if (!pageRefs.current[index]) {
       setShowAllPreviewPages(true);
@@ -144,19 +116,20 @@ export function usePosterExport({
     const contentIndex = index - pageOffset;
     if (contentIndex >= 0 && contentPages[contentIndex]) assertExportSemantics(node, contentPages[contentIndex]);
     const imageModule = await getHtmlToImageModule();
-    const fontEmbedCSS = await getPosterFontEmbedCss(node, imageModule);
+    requireCurrentExport(version);
+    const fontEmbedCSS = await embedPosterFonts(usedFontFamilies(node));
     requireCurrentExport(version);
     const snapshot = await preparePosterSnapshot(node, format, () => { requireCurrentExport(version); });
     const controller = new AbortController();
     const renderTimer = window.setTimeout(() => controller.abort(), 90000);
     try {
+      requireCurrentExport(version);
       const imageOptions: Parameters<typeof imageModule.toBlob>[1] = {
         width: format.width,
         height: format.height,
         pixelRatio: 1,
         cacheBust: false,
         includeQueryParams: true,
-        preferredFontFormat: "woff2",
         fontEmbedCSS,
         fetchRequestInit: { cache: "force-cache", signal: controller.signal },
         backgroundColor: paperColor,
@@ -215,6 +188,7 @@ export function usePosterExport({
       for (let index = 0; index < totalPages; index += 1) {
         setNotice({ tone: "neutral", text: index === 0 ? "正在准备导出字体（首次约需数秒）…" : `正在打包 ${index + 1} / ${totalPages}…` });
         const { blob } = await renderPage(index, version);
+        requireCurrentExport(version);
         const platform = formatExportLabel(formatKey);
         zip.file(`折页-${platform}-${String(index + 1).padStart(2, "0")}.png`, blob);
       }

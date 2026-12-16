@@ -9,7 +9,8 @@ import { installDom, loadDomModule } from "./helpers/load-dom-module.mjs";
 
 const risk = '<aside class="risk-note"><strong>风险提示</strong><p>风险文字<br>第二行</p></aside>';
 const body = '<h2>完整正文</h2><p style="color:rgb(10, 20, 30)">首行<br>次行 <strong>强调</strong><em>斜体</em></p><img src="/body.png" alt="必须保留的配图"><table><tbody><tr><td>完整数据</td></tr></tbody></table><footer><span>正文来源</span><span>不能替换为页码的署名</span></footer>';
-async function fixture(t, { contentPages, cover = false, waitForFonts = async () => {} }) {
+const fontCSS = '@font-face{font-family:"Zhepage Source Han Sans";src:url(data:font/woff2;base64,d09GMg==)}';
+async function fixture(t, { contentPages, cover = false, embedPosterFonts = async () => fontCSS }) {
   const dom = installDom(); globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperties(dom.window.HTMLImageElement.prototype, {
     decode: { configurable: true, value: async function () {} },
@@ -31,9 +32,11 @@ async function fixture(t, { contentPages, cover = false, waitForFonts = async ()
   }) };
   const originals = pageRefs.current.map((node) => node.outerHTML);
   const captured = [], templates = [], zipFiles = [], downloads = [], notices = [];
-  const imageModule = { async getFontEmbedCSS() { return ""; }, async toBlob(node) {
+  const imageModule = { async toBlob(node, options) {
+    assert.equal(options.fontEmbedCSS, fontCSS);
     captured.push(node.cloneNode(true)); return new Blob([node.outerHTML], { type: "image/png" });
   }, async toSvg(node, options) {
+    assert.equal(options.fontEmbedCSS, fontCSS);
     templates.push(node.cloneNode(true));
     const xml = new dom.window.XMLSerializer().serializeToString(node);
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${options.width}" height="${options.height}" viewBox="0 0 ${options.width} ${options.height}"><foreignObject width="100%" height="100%" x="0" y="0" externalResourcesRequired="true">${xml}</foreignObject></svg>`);
@@ -48,6 +51,7 @@ async function fixture(t, { contentPages, cover = false, waitForFonts = async ()
   const loaded = { exports: {} };
   new Function("require", "module", "exports", outputText)((specifier) => {
     if (specifier === "html-to-image") return imageModule;
+    if (specifier === "../../lib/export/posterFonts") return { embedPosterFonts };
     if (specifier === "jszip") return FakeZip;
     return specifier.startsWith(".") ? loadDomModule(`${resolve(dirname(filename), specifier)}.ts`) : nativeRequire(specifier);
   }, loaded, loaded.exports);
@@ -57,7 +61,7 @@ async function fixture(t, { contentPages, cover = false, waitForFonts = async ()
   function Host() {
     latest = loaded.exports.usePosterExport({ exportVersionRef, pageRefs, contentPages,
       pageOffset: cover ? 1 : 0, totalPages: pages.length, format: { width: 1080, height: 1440 }, formatKey: "xiaohongshu",
-      title: "正文测试", paperColor: "#fff", fontKey: "test", waitForFonts,
+      title: "正文测试", paperColor: "#fff",
       setShowAllPreviewPages() { assert.fail("all synthetic preview pages are mounted"); }, onNotice: (notice) => notices.push(notice),
     });
     return null;
@@ -118,11 +122,30 @@ test("an existing risk-only last page remains one page without appending another
 
 test("an export version change still stops editable-risk export before snapshot capture", async (t) => {
   let f;
-  f = await fixture(t, { contentPages: [body + risk], waitForFonts: async () => { f.exportVersionRef.current = { inputKey: "changed", paginationVersion: 2 }; } });
+  f = await fixture(t, { contentPages: [body + risk], embedPosterFonts: async () => {
+    f.exportVersionRef.current = { inputKey: "changed", paginationVersion: 2 };
+    return fontCSS;
+  } });
   await f.act(async () => { await assert.rejects(f.latest.collectAssets({ editableRisk: true }), /内容或样式已更新/); });
   assert.deepEqual(f.captured, []); assert.equal(f.latest.exporting, false); f.unchanged();
 });
 
+test("a failed font embed blocks capture and the next export retries on the same page", async (t) => {
+  let attempts = 0;
+  const f = await fixture(t, { contentPages: [body + risk], embedPosterFonts: async () => {
+    if (++attempts === 1) throw new Error("字体读取失败");
+    return fontCSS;
+  } });
+  await f.act(async () => { await f.latest.exportOne(0); });
+  assert.deepEqual(f.notices.at(-1), { tone: "error", text: "字体读取失败" });
+  assert.deepEqual(f.captured, []);
+  assert.deepEqual(f.downloads, []);
+  assert.equal(f.latest.exporting, false);
+  await f.act(async () => { await f.latest.exportOne(0); });
+  assert.equal(attempts, 2);
+  assert.deepEqual(f.downloads, ["折页-小红书-01.png"]);
+  f.unchanged();
+});
 
 test("a missing risk block is added only to the editable template, leaving the original PNG and preview intact", async (t) => {
   const f = await fixture(t, { contentPages: [body] });

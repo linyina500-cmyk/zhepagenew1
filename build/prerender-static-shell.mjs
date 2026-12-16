@@ -49,10 +49,7 @@ if (!response.ok) {
   throw new Error(`静态首页生成失败：${response.status} ${await response.text()}`);
 }
 
-let html = await response.text();
-html = html
-  .replaceAll("https://zhepage.local/og-zhepage.png", "/og-zhepage.png")
-  .replaceAll("https://zhepage.local", "");
+const html = (await response.text()).replaceAll("https://zhepage.local", "");
 await writeFile(clientIndex, html, "utf8");
 
 wrangler.assets = {

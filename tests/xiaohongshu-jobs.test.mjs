@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -91,6 +91,7 @@ test("automatic readback remains pollable until verification finishes", async (t
     }
     const durable = JSON.parse(await readFile(join(f.dataDir, "jobs", input.id, "job.json"), "utf8"));
     assert.equal(durable.status, "creating");
+    assert.equal("prepared" in durable, false);
     assert.deepEqual(durable.draftRef, reference());
     assert.equal((await f.service.submit(input)).status, "creating");
     await assert.rejects(f.service.acknowledge(input.id), (error) => error.status === 409);
@@ -284,6 +285,31 @@ test("one account task lock covers uploads, login and verification", async (t) =
     await assert.rejects(f.service.submit(await readSubmission(form())), (error) => error.status === 409);
     assert.equal(f.service.busy(), true);
   } finally { resume(); await f.service.idle(); }
+});
+
+test("failed acknowledgement of a retained job keeps new IDs blocked until a successful retry", async (t) => {
+  const input = await readSubmission(form()), another = await readSubmission(form());
+  const f = await fixture(t, { async saveDraft({ prepared }) {
+    f.calls.push(["save", prepared.jobId]);
+    if (prepared.jobId === input.id) {
+      // Keep the job directory visible but prevent atomic replacement of job.json.
+      await rm(path);
+      await mkdir(path);
+    }
+    return {};
+  } });
+  const path = join(f.dataDir, "jobs", input.id, "job.json");
+  await f.service.submit(input); await f.service.idle();
+  const pending = await f.service.get(input.id);
+  assert.match(pending.message, /无法写入磁盘/u);
+  assert.equal(pending.acknowledged, false);
+  await assert.rejects(f.service.acknowledge(input.id));
+  await rm(path, { recursive: true });
+  await assert.rejects(f.service.submit(another), (error) => error.status === 409);
+  assert.deepEqual(await f.service.get(input.id), pending);
+  assert.equal((await f.service.acknowledge(input.id)).acknowledged, true);
+  await f.service.submit(another); await f.service.idle();
+  assert.deepEqual(f.calls.filter(([action]) => action === "save"), [["save", input.id], ["save", another.id]]);
 });
 
 test("human acknowledgement unblocks new IDs without verifying or replaying the old task", async (t) => {

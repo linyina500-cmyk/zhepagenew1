@@ -8,11 +8,11 @@ const accessToken = "private-access-token";
 const draft = { title: "海报草稿", body: "第一行\n\n第二行 #海报", imageMediaIds: ["picture-1", "picture-2"] };
 const jsonResponse = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const tokenResponse = () => jsonResponse({ access_token: accessToken, expires_in: 7200 });
-const draftResponse = (patch = {}) => jsonResponse({ news_item: [{
+const draftArticle = {
   article_type: "newspic", title: draft.title, content: draft.body,
   image_info: { image_list: draft.imageMediaIds.map((id) => ({ image_media_id: id })) },
-  ...patch,
-}] });
+};
+const draftResponse = (patch = {}) => jsonResponse({ news_item: [{ ...draftArticle, ...patch }] });
 
 function fixture(responses) {
   const calls = [];
@@ -266,7 +266,7 @@ test("draft readback requires the exact newspic title, plain text and image orde
     jsonResponse({ articles: [] }),
     jsonResponse({ news_item: [] }),
     jsonResponse({ news_item: [null] }),
-    jsonResponse({ news_item: [{}, {}] }),
+    jsonResponse({ news_item: [draftArticle, draftArticle] }),
   ]) {
     const { api, calls } = fixture([tokenResponse(), response]);
     const result = await api.verifyDraft({ draftId: "draft-1", ...draft });
@@ -375,7 +375,7 @@ test("missing or invalid crop diagnostics do not change successful content verif
       { ...crop, x1: "0." + "0".repeat(31) }, { ...crop, x2: "1.01" }, { ...crop, x1: null }, { ...crop, x1: false },
       { ...crop, x1: -0.01 }, { ...crop, x2: 1.01 },
       { ...crop, y1: 1 }, { ...crop, y2: 0 }, { ...crop, x2: 0 },
-      { ...crop, x1: NaN }, { ...crop, y2: Infinity },
+      { ...crop, y2: null },
     ].map((value) => ({ crop_percent_list: [crop, value] })),
   ];
   for (const cover_info of invalid) {
@@ -384,6 +384,9 @@ test("missing or invalid crop diagnostics do not change successful content verif
     const result = await api.verifyDraft({ draftId: "draft-1", ...draft });
     assert.equal(result.verified, true);
     assert.equal(Object.hasOwn(result, "coverInfo"), false);
+  }
+  for (const value of [{ ...crop, x1: NaN }, { ...crop, y2: Infinity }]) {
+    assert.equal(normalizeDraftCoverInfo({ crop_percent_list: [crop, value] }), undefined);
   }
   assert.deepEqual(normalizeDraftCoverInfo({ crop_percent_list: [] }), { crop_percent_list: [] });
   assert.deepEqual(normalizeDraftCoverInfo({ crop_percent_list: [{ ...crop, x1: "0.0", x2: "1.00" }] }), { crop_percent_list: [crop] });
@@ -424,8 +427,11 @@ test("cover source bounds field names and rejects invalid IDs without inventing 
     assert.equal(normalizeDraftCoverSource(invalid), undefined);
   }
   const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`key_${index}`, "hidden"]));
-  const { api } = fixture([tokenResponse(), draftResponse({ ...many, "invalid-key": "hidden", ["x".repeat(65)]: "hidden", cover_info: many })]);
+  const longKey = "x".repeat(65);
+  const { api } = fixture([tokenResponse(), draftResponse({ "invalid-key": "hidden", [longKey]: "hidden", ...many, cover_info: many })]);
   const result = await api.verifyDraft({ draftId: "draft-1", ...draft });
+  assert.equal(result.coverSource.articleFieldNames.includes("invalid-key"), false);
+  assert.equal(result.coverSource.articleFieldNames.includes(longKey), false);
   assert.equal(result.coverSource.articleFieldNames.length, 64);
   assert.equal(result.coverSource.coverFieldNames.length, 64);
   assert.equal(Object.hasOwn(result.coverSource, "isFirstImage"), false);

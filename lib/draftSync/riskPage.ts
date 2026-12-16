@@ -1,3 +1,6 @@
+import { createStepWaiter } from "./createStepWaiter";
+import { coveredByPosterCore } from "../export/posterFontCoverage";
+import { POSTER_FAMILIES } from "../export/posterFonts";
 import type { DraftImage } from "./types";
 
 export type RiskNote = { enabled: boolean; title: string; text: string };
@@ -7,20 +10,7 @@ const invalid = () => new Error("末页模板不完整或包含外部资源，�
 const allowedTags = new Set("article section div main aside header footer nav address p span h1 h2 h3 h4 h5 h6 strong b em i u s strike del ins mark small sub sup br hr wbr blockquote pre code ul ol li dl dt dd figure figcaption table caption colgroup col thead tbody tfoot tr th td img a style ruby rt rp".split(" "));
 const embedded = /^(?:data:image\/(?:png|jpeg|gif|webp|avif)|data:(?:font\/(?:woff2?|ttf|otf)|application\/(?:font-woff|font-truetype|vnd\.ms-fontobject|octet-stream)));base64,[a-z0-9+/=\r\n]+$/iu;
 
-function waitFor<T>(work: () => Promise<T>, signal: AbortSignal | undefined, message: string): Promise<T> {
-  signal?.throwIfAborted();
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true; clearTimeout(timer); signal?.removeEventListener("abort", abort); callback();
-    };
-    const abort = () => finish(() => reject(signal?.reason));
-    const timer = setTimeout(() => finish(() => reject(new Error(message))), 20_000);
-    signal?.addEventListener("abort", abort, { once: true });
-    Promise.resolve().then(() => { signal?.throwIfAborted(); return work(); }).then((value) => finish(() => resolve(value)), (error: unknown) => finish(() => reject(error)));
-  });
-}
+const waitFor = createStepWaiter(20_000, Error);
 
 function assertEmbeddedCss(css: string) {
   // Decode CSS escapes before inspecting resource tokens. The isolated frame's
@@ -152,7 +142,17 @@ export async function renderRiskPage(note: RiskNote, source: DraftImage, signal?
     }), signal, "末页排版准备超时，请重试。");
     const frameDoc = frame.contentDocument, livePoster = frameDoc?.body.firstElementChild as HTMLElement | null;
     if (!frameDoc || !livePoster) throw invalid();
-    if (frameDoc.fonts) await waitFor(() => frameDoc.fonts.ready, signal, "末页字体准备超时，请重试。");
+    if (frameDoc.fonts) {
+      // Saved templates are offline snapshots. A platform-only edit can add
+      // characters that were absent when the original fonts were selected.
+      if (note.enabled && !coveredByPosterCore((note.title + note.text).replace(/\s/g, ""))) {
+        const embedded = new Set(Array.from(frameDoc.fonts, face => face.family.replace(/["']/g, "")));
+        if (Object.values(POSTER_FAMILIES.core).some(family => embedded.has(family))) {
+          throw new Error("末页字体不含风险提示中的部分字符。请换用常用字，或回到编辑器填写这段风险提示后重新生成图片。");
+        }
+      }
+      await waitFor(() => frameDoc.fonts.ready, signal, "末页字体准备超时，请重试。");
+    }
     await waitFor(() => Promise.all([...livePoster.querySelectorAll("img")].map((item) => item.decode())), signal, "末页图片准备超时，请重试。");
     signal?.throwIfAborted(); assertRiskFits(livePoster);
     const rendered = root.ownerDocument.importNode(livePoster, true);

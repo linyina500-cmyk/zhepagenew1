@@ -9,7 +9,7 @@ import { beginLocalSyncConnection } from "../../lib/localSync/connection";
 type Props = {
   binding: Binding | null; accounts: LocalWechatAccount[]; busy: boolean;
   runOperation: (label: string, operation: (signal: AbortSignal) => Promise<void>) => Promise<void>;
-  onChange: (binding: Binding | null, accounts: LocalWechatAccount[], addedId?: string) => void;
+  onChange: (binding: Binding | null, accounts: LocalWechatAccount[]) => void;
   onReadyChange: (ready: boolean) => void;
 };
 

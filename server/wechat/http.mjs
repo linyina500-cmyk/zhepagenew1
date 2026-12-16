@@ -101,7 +101,6 @@ export function createWechatServer({ accounts, syncToken, handleXhs, xhsBusy = (
       if (readingUpload) throw new RequestError("正在接收上一组图片，请稍后读取同步状态", 409);
       const type = request.headers["content-type"] || "";
       if (!type.startsWith("multipart/form-data;")) throw new RequestError("请发送完整的图片与配文");
-      if (Number(request.headers["content-length"]) > MAX_REQUEST_BYTES) throw new RequestError("本次上传超过大小限制", 413);
       readingUpload = true;
       try {
         const bytes = await readBytes(request, MAX_REQUEST_BYTES);

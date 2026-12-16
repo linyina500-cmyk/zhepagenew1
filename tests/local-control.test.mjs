@@ -50,15 +50,13 @@ test("repeated start installs login startup but preserves the running supervisor
   assert.equal(preparations, 2);
 });
 
-test("first start and a manually restarted stopped job prepare once and wait for complete readiness", async () => {
-  for (const registered of [false, true]) {
-    const calls = []; let pid = null, checks = 0;
-    await startAgent({ inspect: async () => ({ registered, pid }), prepare: async () => calls.push("prepare"),
-      bootstrap: async (known) => { calls.push(["bootstrap", known]); pid = 100; },
-      ready: async () => ++checks === 3, pause: async () => calls.push("wait"), attempts: 4 });
-    assert.deepEqual(calls, ["prepare", ["bootstrap", registered], "wait", "wait"]);
-    assert.equal(checks, 3);
-  }
+test("starting without a running supervisor prepares once and waits for complete readiness", async () => {
+  const calls = []; let pid = null, checks = 0;
+  await startAgent({ inspect: async () => ({ pid }), prepare: async () => calls.push("prepare"),
+    bootstrap: async () => { calls.push("bootstrap"); pid = 100; },
+    ready: async () => ++checks === 3, pause: async () => calls.push("wait"), attempts: 4 });
+  assert.deepEqual(calls, ["prepare", "bootstrap", "wait", "wait"]);
+  assert.equal(checks, 3);
 });
 
 test("unready and prematurely exited supervisors never report a successful start or retry launch", async () => {

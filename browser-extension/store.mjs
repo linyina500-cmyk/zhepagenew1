@@ -20,7 +20,6 @@ export function createStore(databaseName = "zhepage-draft-extension") {
   return {
     get: (key) => transaction("readonly", (store, done) => { const request = store.get(key); request.onsuccess = () => done(request.result); }),
     set: (key, value) => transaction("readwrite", (store) => { store.put(value, key); }),
-    delete: (key) => transaction("readwrite", (store) => { store.delete(key); }),
     list: (prefix) => transaction("readonly", (store, done) => {
       const values = [];
       const request = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`));

@@ -16,7 +16,7 @@ function memoryDatabase() {
   const records = new Map();
   let created = false;
   let tail = Promise.resolve();
-  const state = { records, failWrite: false, databases: [], beforeWrite: null };
+  const state = { records, failWrite: false, beforeWrite: null };
   state.open = (name, version) => {
     assert.equal(name, "zhepage-wechat-device-vault");
     assert.equal(version, 1);
@@ -63,7 +63,6 @@ function memoryDatabase() {
         return tx;
       },
     };
-    state.databases.push(database);
     queueMicrotask(() => { request.result = database; if (!created) { created = true; request.onupgradeneeded?.(); } request.onsuccess?.(); });
     return request;
   };

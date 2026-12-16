@@ -25,7 +25,6 @@ async function fixture(t, overrides = {}) {
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const calls = [];
   const api = {
-    async checkConnection() { calls.push(["connect"]); },
     async uploadImage(image) { calls.push(["upload", await image.blob.arrayBuffer()]); return `image-${calls.filter(([kind]) => kind === "upload").length}`; },
     async createDraft(value) { calls.push(["create", value]); return "wechat-draft-id"; },
     async verifyDraft(value) { calls.push(["verify", value]); return { verified: true }; },

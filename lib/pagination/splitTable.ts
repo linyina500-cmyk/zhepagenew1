@@ -22,14 +22,14 @@ export function splitTableToPages(
   firstMaxHeight = maxHeight,
   firstPieceFits?: (html: string) => boolean,
   wrap: (element: Element, edges: FragmentEdges) => Element = (element) => element,
-) {
+): Element[] {
   let rows = [...table.querySelectorAll(":scope > tbody > tr, :scope > tr")];
   const caption = table.querySelector(":scope > caption")?.cloneNode(true) as Element | undefined;
   const colgroup = table.querySelector(":scope > colgroup")?.cloneNode(true) as Element | undefined;
   const head = tableHeader(table);
   const foot = table.querySelector(":scope > tfoot")?.cloneNode(true) as Element | undefined;
   if (head && !table.querySelector(":scope > thead")) rows = rows.slice(1);
-  if (!rows.length || rows.length === 1 && !foot) return [table.outerHTML];
+  if (!rows.length || rows.length === 1 && !foot) return [table];
 
   const buildTable = (bodyRows: Element[], includeFoot: boolean, continuation: boolean) => {
     const nextTable = table.cloneNode(false) as Element;
@@ -48,7 +48,7 @@ export function splitTableToPages(
     if (includeFoot && foot) nextTable.append(foot.cloneNode(true));
     return nextTable;
   };
-  const pieces: string[] = [];
+  const pieces: Element[] = [];
   let chunkRows: Element[] = [];
   const fitsTable = (candidate: Element, end: boolean) => {
     const wrapped = wrap(candidate, { start: pieces.length === 0, end });
@@ -69,27 +69,27 @@ export function splitTableToPages(
       const rowsWithoutFoot = buildTable([...chunkRows, rows[index]], false, pieces.length > 0);
       if (fitsTable(rowsWithoutFoot, false)) {
         // Keep all fitting body rows together before moving only the footer.
-        pieces.push(rowsWithoutFoot.outerHTML, buildTable([], true, true).outerHTML);
+        pieces.push(rowsWithoutFoot, buildTable([], true, true));
         chunkRows = [];
         index += 1;
         continue;
       }
     }
     if (chunkRows.length) {
-      pieces.push(buildTable(chunkRows, false, pieces.length > 0).outerHTML);
+      pieces.push(buildTable(chunkRows, false, pieces.length > 0));
       chunkRows = [];
       // Retry this row on the next page, including its actual wrapper edges.
     } else {
       if (!pieces.length && firstPieceFits) {
         // No complete row fits beside existing content. Let the paginator retry
         // the original table on a fresh page without losing or duplicating rows.
-        return [table.outerHTML];
+        return [table];
       }
       // A single row is indivisible. Preserve it when it exceeds an entire page.
-      pieces.push(candidate.outerHTML);
+      pieces.push(candidate);
       index += 1;
     }
   }
-  if (chunkRows.length) pieces.push(buildTable(chunkRows, true, pieces.length > 0).outerHTML);
+  if (chunkRows.length) pieces.push(buildTable(chunkRows, true, pieces.length > 0));
   return pieces;
 }
